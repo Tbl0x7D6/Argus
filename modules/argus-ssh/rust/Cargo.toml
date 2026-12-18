@@ -1,0 +1,32 @@
+[package]
+name = "argus-transport"
+version = "1.0.0"
+license = "MIT"
+edition = "2024"
+publish = false
+
+[lib]
+name = "argus_transport"
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+base64 = "0.22"
+futures-util = { version = "0.3", features = ["sink"] }
+russh = { version = "0.66.2", default-features = false, features = ["ring","cipher-aes-ctr","cipher-aes-gcm","kex-ecdh","key-ecdsa","key-rsa","key-encryption"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time","sync","macros", "io-util", "fs"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zeroize = { version = "1", features = ["derive"] }
+
+[target.'cfg(target_os="android")'.dependencies]
+jni = "0.21"
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.release]
+opt-level = "s"
+strip = "debuginfo"
+panic = "abort"

@@ -1,0 +1,4 @@
+module ArgusTransport {
+  header "ArgusTransport.h"
+  export *
+}

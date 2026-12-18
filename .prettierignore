@@ -1,0 +1,10 @@
+/.expo/
+/dist/
+/ios/
+/android/
+node_modules/
+**/target/
+**/build/
+**/*.xcframework/
+src/terminal/generated.ts
+package-lock.json

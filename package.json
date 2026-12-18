@@ -1,0 +1,73 @@
+{
+  "name": "argus-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "main": "index.ts",
+  "scripts": {
+    "start": "expo start",
+    "icons": "node scripts/icons.mjs",
+    "ios": "npm run ssh:ios && expo run:ios",
+    "android": "npm run ssh:android && expo run:android",
+    "ssh:ios": "bash scripts/native.sh ios",
+    "ssh:android": "bash scripts/native.sh android",
+    "postinstall": "node scripts/terminal.mjs",
+    "check": "tsc --noEmit && npm test",
+    "test": "tsx --test tests/*.test.ts",
+    "test:integration": "bash scripts/integration.sh",
+    "test:rust": "cargo test --locked --manifest-path modules/argus-ssh/rust/Cargo.toml",
+    "preview:android": "bash scripts/android-preview.sh",
+    "preview:ios": "bash scripts/ios-preview.sh",
+    "format:check": "prettier --check 'src/**/*.{ts,tsx}' 'tests/**/*.ts' 'scripts/*.mjs' 'plugins/*.js' index.ts metro.config.js app.json package.json tsconfig.json",
+    "test:all": "npm run check && npm run test:rust && npm run test:integration",
+    "test:host": "bash scripts/integration.sh host"
+  },
+  "dependencies": {
+    "@expo/ui": "~58.2.0",
+    "@shopify/flash-list": "~2.3.2",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "expo": "~58.1.4",
+    "expo-clipboard": "~58.0.4",
+    "expo-crypto": "~58.0.9",
+    "expo-document-picker": "~58.0.5",
+    "expo-file-system": "~58.0.18",
+    "expo-haptics": "~58.0.8",
+    "expo-navigation-bar": "~58.0.4",
+    "expo-secure-store": "~58.0.4",
+    "expo-status-bar": "~58.0.6",
+    "expo-system-ui": "~58.0.7",
+    "lucide-react-native": "^1.92.0",
+    "react": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-enriched-markdown": "1.2.0",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-svg": "15.16.0",
+    "react-native-webview": "14.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "~19.3.0",
+    "@types/ssh2": "^1.15.5",
+    "prettier": "^3.10.3",
+    "ssh2": "^1.17.0",
+    "tsx": "^4.23.16",
+    "typescript": "~6.0.3"
+  },
+  "enriched-markdown": {
+    "enableMath": true,
+    "enableVideo": false,
+    "enableCodeHighlight": false
+  },
+  "engines": {
+    "node": "^22.13.0 || ^24.3.0 || >= 26.0.0"
+  },
+  "overrides": {
+    "@expo/fingerprint@0.22.0": {
+      "minimatch": "11.0.13"
+    },
+    "css-select@5.2.2": {
+      "css-what": "8.1.0"
+    }
+  }
+}

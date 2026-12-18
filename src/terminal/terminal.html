@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<style>/* XTERM_CSS */
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;width:100%;background:#121417;overflow:hidden;overscroll-behavior:none}
+  #console{height:100%;width:100%;padding:9px 7px 5px 10px}
+  .xterm-viewport::-webkit-scrollbar{width:3px}
+  .xterm-viewport::-webkit-scrollbar-thumb{background:#555a66}
+</style>
+</head>
+<body>
+<div id="console"></div>
+<script>/* XTERM_JS */</script>
+<script>/* FIT_JS */</script>
+<script>
+(() => {
+  const post = (kind,data) => window.ReactNativeWebView.postMessage(JSON.stringify({kind,data}));
+  const box=document.querySelector('#console');
+  const t = new Terminal({
+    fontFamily:'Menlo, "DejaVu Sans Mono", monospace',fontSize:13,cursorBlink:true,
+    lineHeight:1.18,scrollback:4000,allowProposedApi:false,allowTransparency:false,
+    theme:{background:'#121417',foreground:'#E2E6ED',cursor:'#B8D6FF',selectionBackground:'#344663',
+      blue:'#81AAFF',brightBlue:'#92BFFF',green:'#72D1A7',cyan:'#74CED5',red:'#FF8C8B',yellow:'#E9CA86'},
+    linkHandler:{activate:()=>{}}
+  });
+  const fit = new FitAddon.FitAddon();
+  t.loadAddon(fit);
+  t.open(box);
+  const area=t.textarea;
+  if(area){
+    area.setAttribute('autocorrect','off');area.setAttribute('autocomplete','off');
+    area.setAttribute('autocapitalize','none');area.spellcheck=false;
+  }
+  let ready=false;
+  const measure=()=>{
+    if(box.clientWidth<40||box.clientHeight<30)return;
+    fit.fit();
+    if(!ready){ready=true;post('ready',{cols:t.cols,rows:t.rows});}
+  };
+  new ResizeObserver(()=>requestAnimationFrame(measure)).observe(box);
+  t.onResize(({cols,rows})=>{if(ready)post('resize',{cols,rows})});
+  t.onData(data=>post('input',data));
+  t.onSelectionChange(()=>post('selection',t.hasSelection()));
+  t.onTitleChange(title=>post('title',title.slice(0,100)));
+  // Never expose device clipboard operations or file-opening to a remote host.
+  t.parser.registerOscHandler(52,()=>true);
+  t.parser.registerOscHandler(8,()=>true);
+  window.argus=(kind,data)=>{
+    switch(kind){
+      case 'write':
+        for(const chunk of data){
+          const raw=atob(chunk);
+          const buf=Uint8Array.from(raw,ch=>ch.charCodeAt(0));
+          t.write(buf);
+        }
+        break;
+      case 'focus':measure();t.focus();break;
+      case 'blur':t.blur();break;
+      case 'copy':post('copy',t.getSelection());t.clearSelection();break;
+      case 'paste':t.paste(data);break;
+      case 'font':t.options.fontSize=data;measure();break;
+      case 'clear':t.clear();break;
+    }
+  };
+  box.addEventListener('touchend',()=>{if(!t.hasSelection())t.focus()});
+  requestAnimationFrame(measure);
+})();
+</script>
+</body>
+</html>

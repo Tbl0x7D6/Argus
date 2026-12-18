@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["ArgusSSHModule"] },
+  "android": { "modules": ["app.argus.ssh.ArgusSSHModule"] }
+}

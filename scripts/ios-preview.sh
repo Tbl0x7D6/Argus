@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Build a self-contained Apple silicon simulator app and/or an unsigned device
+# package. Never select an Apple ID or change provisioning profiles here.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root="$PWD"
+platform="${1:-both}"
+case "$platform" in
+  both|simulator|device) ;;
+  *) echo "Usage: npm run preview:ios -- [both|simulator|device]" >&2; exit 2 ;;
+esac
+for exe in xcodebuild pod ditto zip unzip; do
+  command -v "$exe" >/dev/null || { echo "Missing $exe" >&2; exit 1; }
+done
+export NODE_ENV=production
+version="$(node -p "require('./package.json').version")"
+bash scripts/native.sh ios
+npx --no-install expo prebuild --platform ios --no-install
+(cd ios && pod install)
+out="$root/dist/ios"
+mkdir -p "$out"
+work="$(mktemp -d "${TMPDIR:-/tmp}/argus-build.XXXXXXXX")"
+trap 'rm -r "$work"' EXIT
+build() {
+  local sdk="$1" destination="$2"
+  shift 2
+  xcodebuild -workspace ios/Argus.xcworkspace -scheme Argus -sdk "$sdk" \
+    -destination "generic/platform=$destination" -derivedDataPath "$work/$sdk" \
+    -configuration Release -jobs "${ARGUS_XCODE_JOBS:-4}" ONLY_ACTIVE_ARCH=YES ARCHS=arm64 \
+    COMPILER_INDEX_STORE_ENABLE=NO DEBUG_INFORMATION_FORMAT=none GCC_GENERATE_DEBUGGING_SYMBOLS=NO \
+    "$@" build
+  app="$work/$sdk/Build/Products/Release-$sdk/Argus.app"
+  test -s "$app/main.jsbundle"
+  test -x "$app/Argus"
+}
+if [[ "$platform" != device ]]; then
+  build iphonesimulator 'iOS Simulator'
+  codesign --verify "$app"
+  archive="Argus-$version-simulator-arm64.zip"
+  ditto -c -k --keepParent "$app" "$work/$archive"
+  unzip -tq "$work/$archive"
+  mv "$work/$archive" "$out/$archive"
+  echo "$out/$archive"
+  rm -r "$work/iphonesimulator"
+fi
+if [[ "$platform" != simulator ]]; then
+  build iphoneos 'iOS' CODE_SIGNING_ALLOWED=NO
+  archive="Argus-$version-unsigned.ipa"
+  mkdir "$work/Payload"
+  mv "$app" "$work/Payload/"
+  (cd "$work" && COPYFILE_DISABLE=1 zip -q -ry "$archive" Payload)
+  unzip -tq "$work/$archive"
+  mv "$work/$archive" "$out/$archive"
+  echo "$out/$archive (requires signing before installation)"
+fi
