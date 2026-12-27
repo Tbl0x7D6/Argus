@@ -7,15 +7,20 @@
 <style>/* XTERM_CSS */
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   html,body{margin:0;height:100%;width:100%;background:#121417;overflow:hidden;overscroll-behavior:none}
-  #console{height:100%;width:100%;padding:9px 7px 5px 10px}
-  .xterm-viewport::-webkit-scrollbar{width:3px}
-  .xterm-viewport::-webkit-scrollbar-thumb{background:#555a66}
+  /* FitAddon reads the parent's computed width and height, including padding.
+     Inset the parent instead so the cursor always fits above the key row. */
+  #console{position:absolute;top:9px;bottom:5px;left:10px;right:7px;touch-action:none}
+  .xterm-scrollable-element>.scrollbar.vertical{display:none!important}
+  #rail{position:absolute;z-index:10;top:0;bottom:0;right:-7px;width:24px;touch-action:none}
+  #thumb{position:absolute;top:0;right:4px;width:4px;background:#707581;border-radius:4px;pointer-events:none}
+  #rail:active #thumb{width:7px;background:#c5cad3}
 </style>
 </head>
 <body>
 <div id="console"></div>
 <script>/* XTERM_JS */</script>
 <script>/* FIT_JS */</script>
+<script>/* TOUCH_JS */</script>
 <script>
 (() => {
   const post = (kind,data) => window.ReactNativeWebView.postMessage(JSON.stringify({kind,data}));
@@ -66,7 +71,7 @@
       case 'clear':t.clear();break;
     }
   };
-  box.addEventListener('touchend',()=>{if(!t.hasSelection())t.focus()});
+  installTouch(t,box);
   requestAnimationFrame(measure);
 })();
 </script>

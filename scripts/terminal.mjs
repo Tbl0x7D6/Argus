@@ -17,7 +17,8 @@ const js = (name) =>
 const html = read('src/terminal/terminal.html')
   .replace('/* XTERM_CSS */', () => read('node_modules/@xterm/xterm/css/xterm.css'))
   .replace('/* XTERM_JS */', () => licensed('xterm', 'xterm'))
-  .replace('/* FIT_JS */', () => licensed('addon-fit', 'addon-fit'));
+  .replace('/* FIT_JS */', () => licensed('addon-fit', 'addon-fit'))
+  .replace('/* TOUCH_JS */', () => js('src/terminal/touch.js'));
 mkdirSync(resolve(root, 'src/terminal'), { recursive: true });
 writeFileSync(
   resolve(root, 'src/terminal/generated.ts'),

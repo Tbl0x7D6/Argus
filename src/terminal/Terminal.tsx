@@ -279,6 +279,7 @@ export function Terminal({
         allowFileAccess={false}
         allowFileAccessFromFileURLs={false}
         allowUniversalAccessFromFileURLs={false}
+        mediaCapturePermissionGrantType="deny"
         javaScriptEnabled
         domStorageEnabled={false}
         cacheEnabled={false}
@@ -291,6 +292,7 @@ export function Terminal({
         keyboardDisplayRequiresUserAction={false}
         hideKeyboardAccessoryView
         scrollEnabled={false}
+        nestedScrollEnabled
         overScrollMode="never"
         onMessage={onMessage}
         onRenderProcessGone={() => {
