@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, BackHandler, Image, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ChevronLeft, Eraser, Info } from 'lucide-react-native';
+import { ChevronLeft, Eraser, Info, Mic } from 'lucide-react-native';
 import { license, version } from '../../../package.json';
 import { endpoint, type Host } from '../../core/hosts';
 import type { Preferences } from '../../core/preferences';
@@ -23,6 +23,7 @@ import {
 } from '../parts';
 import { Setting, SettingsGroup } from './Rows';
 import { allowDisconnect } from './disconnect';
+import { SpeechSettings } from './SpeechSettings';
 
 function About() {
   const c = useColors();
@@ -46,6 +47,10 @@ function About() {
           <Text style={[common.body, { color: c.sub }]}>
             主机和置顶顺序保存在本机。仅在你选择保存时，登录凭据才会写入系统安全存储。对话历史由远端管理。
           </Text>
+          <Text style={[common.body, { color: c.sub }]}>
+            使用语音输入时，确认转写的录音会从本机直接发送到
+            DeepSeek。你可以在「语音输入」中移除密钥。
+          </Text>
         </View>
       </SettingsGroup>
       <Caption>© 2026 Argus contributors</Caption>
@@ -58,6 +63,7 @@ export function Settings({ sessions, close }: { sessions: Sessions; close: () =>
     c = useColors();
   const prefs = usePreferences();
   const [about, setAbout] = useState(false);
+  const [speech, setSpeech] = useState(false);
   const [profiles, setProfiles] = useState<Host[]>();
   const [busy, setBusy] = useState(false);
   const [cleared, setCleared] = useState(false);
@@ -254,6 +260,14 @@ export function Settings({ sessions, close }: { sessions: Sessions; close: () =>
                 </View>
               </SettingsGroup>
               <SettingsGroup>
+                <Setting
+                  title="语音输入"
+                  icon={Mic}
+                  value="DeepSeek"
+                  open={() => setSpeech(true)}
+                  testID="speech-settings"
+                />
+                <Rule />
                 <MenuRow
                   icon={Eraser}
                   testID="clear-cache"
@@ -275,6 +289,7 @@ export function Settings({ sessions, close }: { sessions: Sessions; close: () =>
             </>
           )}
         </ScrollView>
+        {speech ? <SpeechSettings close={() => setSpeech(false)} /> : null}
       </View>
     </View>
   );

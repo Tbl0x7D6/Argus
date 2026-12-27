@@ -24,7 +24,6 @@
       },
       "allowBackup": false,
       "blockedPermissions": [
-        "android.permission.RECORD_AUDIO",
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE",
         "android.permission.SYSTEM_ALERT_WINDOW"
@@ -32,6 +31,14 @@
     },
     "plugins": [
       "expo-secure-store",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "录制语音并发送到 DeepSeek 转写为可编辑的消息草稿。",
+          "enableBackgroundRecording": false,
+          "enableBackgroundPlayback": false
+        }
+      ],
       ["expo-navigation-bar", { "enforceContrast": false }],
       "./plugins/withArgusAndroid"
     ]

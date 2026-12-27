@@ -11,14 +11,14 @@
     "android": "npm run ssh:android && expo run:android",
     "ssh:ios": "bash scripts/native.sh ios",
     "ssh:android": "bash scripts/native.sh android",
-    "postinstall": "node scripts/terminal.mjs",
+    "postinstall": "node scripts/webview.mjs && node scripts/terminal.mjs",
     "check": "tsc --noEmit && npm test",
     "test": "tsx --test tests/*.test.ts",
     "test:integration": "bash scripts/integration.sh",
     "test:rust": "cargo test --locked --manifest-path modules/argus-ssh/rust/Cargo.toml",
     "preview:android": "bash scripts/android-preview.sh",
     "preview:ios": "bash scripts/ios-preview.sh",
-    "format:check": "prettier --check 'src/**/*.{ts,tsx}' 'tests/**/*.ts' 'scripts/*.mjs' 'plugins/*.js' index.ts metro.config.js app.json package.json tsconfig.json",
+    "format:check": "prettier --check 'src/**/*.{ts,tsx,js}' 'tests/**/*.ts' 'scripts/*.mjs' 'plugins/*.js' index.ts metro.config.js app.json package.json tsconfig.json",
     "test:all": "npm run check && npm run test:rust && npm run test:integration",
     "test:host": "bash scripts/integration.sh host"
   },
@@ -28,6 +28,7 @@
     "@xterm/addon-fit": "0.11.0",
     "@xterm/xterm": "6.0.0",
     "expo": "~58.1.4",
+    "expo-audio": "~58.0.12",
     "expo-clipboard": "~58.0.4",
     "expo-crypto": "~58.0.9",
     "expo-document-picker": "~58.0.5",
@@ -66,8 +67,8 @@
     "@expo/fingerprint@0.22.0": {
       "minimatch": "11.0.13"
     },
-    "css-select@5.2.2": {
-      "css-what": "8.1.0"
+    "react-native-svg@15.16.0": {
+      "css-select": "7.0.0"
     }
   }
 }

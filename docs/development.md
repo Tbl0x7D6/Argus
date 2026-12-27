@@ -6,6 +6,8 @@ Argus 使用 React Native、Expo UI 和 TypeScript。SSH 由 Rust 实现，通�
 
 在项目根目录运行 `npm ci`。安装时会打包 xterm.js，并下载 Markdown 原生公式渲染所需的 RaTeX 资源。需要联网完成这一步。Node.js 的版本范围见 [package.json](../package.json)。
 
+安装脚本也会在 Android WebView 的原生权限回调中拒绝网页录音。升级 `react-native-webview` 时请核对 [WebView 安装脚本](../scripts/webview.mjs)。修改终端页面或触摸逻辑后运行 `node scripts/terminal.mjs`，再重新加载应用。
+
 | 目标 | 工具 | 运行 |
 | --- | --- | --- |
 | iOS | Apple 芯片的 Mac、Xcode、CocoaPods、rustup | `npm run ios` |
@@ -19,12 +21,12 @@ Android 构建会读取 `ANDROID_HOME` 或 `ANDROID_SDK_ROOT`。多版本 NDK �
 | --- | --- |
 | [src/core](../src/core) | 连接与会话生命周期、App Server 协议、数据解析 |
 | [src/ui](../src/ui) | 对话、消息、侧栏、设置和工具界面 |
-| [src/platform](../src/platform) | 本机凭据、加密图片缓存、文件导出 |
+| [src/platform](../src/platform) | 本机凭据、语音录制、加密图片缓存、文件导出 |
 | [src/terminal](../src/terminal) | 交互终端及键盘控制 |
 | [modules/argus-ssh](../modules/argus-ssh) | SSH、远端代理、PTY 和原生桥接 |
 | [plugins](../plugins) · [scripts](../scripts) | Expo 工程配置、资源生成和构建脚本 |
 
-`Sessions` 管理多个连接的焦点与生命周期。每个 `Workspace` 维护一台主机的传输、主会话、侧聊和草稿。打开历史记录使用只读查询。发送、跟随或回应远端交互时才按需订阅。
+`Sessions` 管理多个连接的焦点与生命周期。每个 `Workspace` 维护一台主机的传输、主会话、侧聊和草稿。打开历史记录使用只读查询。发送、跟随或回应远端交互时才按需订阅。协议边界和断线验证见[离线执行与重新接入](app-server.md)。
 
 ## 验证
 
@@ -33,6 +35,11 @@ Android 构建会读取 `ANDROID_HOME` 或 `ANDROID_SDK_ROOT`。多版本 NDK �
 - `npm run test:host` 启动两台只监听回环地址的演示主机。使用终端打印的临时凭据登录，按 `Ctrl+C` 关闭。
 
 测试使用独立的 `CODEX_HOME`、临时 SSH 密钥和固定的模型回复。演示终端仅回显输入。Android 模拟器可通过 `10.0.2.2` 访问开发机的回环地址。
+
+移动端改动还可按以下步骤复查。
+
+- 在真实 SSH 终端输出带行号的长文本，例如 `seq 1 1000`。上下滑动正文，再拖动右侧滑块来回定位。浏览历史时不应唤起键盘或向远端输入字符。轻点正文后应能继续输入。
+- 在草稿中间放置光标，打开语音输入。取消或切到后台时应停止录音并保留草稿。明确选择转写后，识别结果应插入光标位置，等待手动发送。使用实际 DeepSeek 凭据会产生费用。
 
 ## 本地预览包
 

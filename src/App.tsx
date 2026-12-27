@@ -34,6 +34,7 @@ import {
   usePreferences,
 } from './ui/parts';
 import { clearAbandonedExports } from './platform/export';
+import { clearAbandonedSpeech } from './platform/speech';
 import { pruneImages } from './platform/imageStore';
 import { DownloadProvider, DownloadProgress } from './ui/tools/Download';
 import { ToolProvider } from './ui/tools/ToolProvider';
@@ -257,6 +258,7 @@ function Root() {
   useEffect(() => {
     void preferences.load().catch(() => {});
     clearAbandonedExports();
+    clearAbandonedSpeech();
     pruneImages();
     const listener = AppState.addEventListener('change', (next) => {
       if (next === 'background') {

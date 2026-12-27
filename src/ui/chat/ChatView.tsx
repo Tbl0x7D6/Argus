@@ -18,6 +18,7 @@ import {
   GitBranch,
   Plus,
   ListPlus,
+  Mic,
   PanelLeft,
   Slash,
   Square,
@@ -36,6 +37,7 @@ import {
 } from '../../core/commands';
 import { project, title, supportsSavedSides } from '../../core/history';
 import { effortLabel } from '../../core/models';
+import { insertSpeech } from '../../core/speech';
 import { currentMention, withoutMention } from '../../core/resources';
 import { AddSheet, AttachmentBar, MentionPicker, pickImage } from './Resources';
 import {
@@ -52,6 +54,7 @@ import type { Workspace } from '../../core/workspace';
 import { Messages } from '../messages/Messages';
 import { composerLayout } from './composerLayout';
 import { InteractionDock } from './InteractionDock';
+import { Dictation } from './Dictation';
 import { ModelSheet, StatusSheet, ThreadMenu } from './Prompts';
 import {
   Caption,
@@ -76,7 +79,8 @@ type Props = {
   wide: boolean;
   quote: (text: string) => void;
 };
-type Dialog = 'menu' | 'model' | 'status' | 'rename' | 'actions' | 'permissions' | 'add' | 'sides';
+type Dialog =
+  'menu' | 'model' | 'status' | 'rename' | 'actions' | 'permissions' | 'add' | 'sides' | 'voice';
 const commandInfo = new Map<string, (typeof commands)[number]>(
   commands.map((cmd) => [cmd[0], cmd]),
 );
@@ -820,6 +824,19 @@ export function ChatView({ ws, chat, back, newChat, terminal, wide, quote }: Pro
                     </Pressable>
                   </>
                 ) : null}
+                <IconButton
+                  icon={Mic}
+                  label="语音输入"
+                  testID={chat.isSide ? 'side-voice' : 'voice'}
+                  size={19}
+                  color={c.sub}
+                  style={{ width: 36, height: 42 }}
+                  disabled={s.busy}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    setDialog('voice');
+                  }}
+                />
                 {s.running ? (
                   <IconButton
                     icon={Square}
@@ -849,6 +866,15 @@ export function ChatView({ ws, chat, back, newChat, terminal, wide, quote }: Pro
           )}
         </View>
       </View>
+      {dialog === 'voice' ? (
+        <Dictation
+          close={close}
+          insert={(text) => {
+            const next = insertSpeech(chat.snapshot().draft, caret, text);
+            changeAtCursor(next.value, next.caret);
+          }}
+        />
+      ) : null}
       {dialog === 'permissions' ? <PermissionSheet chat={chat} close={close} /> : null}
       {dialog === 'add' ? <AddSheet close={close} run={closeMenu} /> : null}
       {dialog === 'sides' ? <SideSheet ws={ws} close={close} /> : null}
