@@ -112,7 +112,6 @@ test('opening a completed remote proposal is passive and a desktop reply invalid
 
 test('asynchronous suggested and free-text answers survive final output, round-trip as one turn, and never leak protocol markup', async (t) => {
   const { main, w, phone, select } = await pair(t, { asyncAskAt: 1, text: ['工作仍在继续。'] });
-  main.setModel('gpt-6.3-astra');
   assert(await main.send('询问设备。'));
   await until(() => w.requests.length === 2 && !main.snapshot().running, 'async task complete');
   const thread = main.snapshot().thread!;
@@ -148,7 +147,6 @@ test('asynchronous suggested and free-text answers survive final output, round-t
 
 test('an async reply steers a running task instead of starting a competing turn', async (t) => {
   const { main, w, select } = await pair(t, { asyncAskAt: 1, holdAfter: 2, text: ['检查文件中…'] });
-  main.setModel('gpt-6.3-astra');
   assert(await main.send('询问设备。'));
   await until(() => !!main.pendingInput && w.requests.length === 2, 'live async questions');
   const mobile = select(main.snapshot().thread!);

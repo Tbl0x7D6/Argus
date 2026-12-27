@@ -108,6 +108,7 @@ export function Connections({ sessions, settings, setVisible }: Props) {
       if (persisted) {
         ws.media.store = imageStore(profile);
         ws.catalogs.bind(hosts);
+        ws.editSideInputs = hosts.sideInputs(profile);
       }
       signal.removeEventListener('abort', abort);
       controller.current = undefined;

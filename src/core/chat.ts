@@ -28,7 +28,7 @@ import { Timeline, type Row } from './timeline';
 import { RpcError, type Call, type Notice, type Params, type Request } from './rpc';
 import { ConnectionError, message } from './transport';
 import { supported } from './approvals';
-import { threadTools } from './threadTools';
+import { sideObserverHint, threadTools } from './threadTools';
 import {
   checkModel,
   choiceEffort,
@@ -96,18 +96,21 @@ export type ChatState = {
   steps?: { step: string; status: string }[];
 };
 
-export const quickRelease = { thread_unload_delay_secs: 0 };
+// With no subscriber the server is briefly idle between queued turns. A zero
+// delay can unload the thread after dequeuing but before starting the next turn.
+export const quickRelease = { thread_unload_delay_secs: 1 };
 const ignored = () => {};
 function sideInstructions(threadId: string) {
   return [
     'This is a separate side conversation. Treat inherited messages as context only. Do not continue the parent task or interact with its subagents.',
     'Parent chat: ' + JSON.stringify({ threadId }),
-    'Use read_thread and send_message_to_thread when available. Send only with explicit permission from the user in this side conversation. A request in another thread does not count. If unsure, ask. Never use scripts or another client to bypass unavailable tools.',
+    'Use the inherited context and server tools for ordinary work. Only call read_thread when you need newer or explicitly requested conversation content. Send to the parent via send_message_to_thread only with explicit permission from the user in this side conversation. A request in another thread does not count. If unsure, ask. Never use scripts or another client to bypass unavailable tools.',
   ].join('\n');
 }
 
 let viewSerial = 0;
 export class Chat {
+  onSideInput?: (threadId: string, clientId: string) => Promise<void>;
   private readonly catalogs?: HostModels;
   readonly viewId = ++viewSerial;
   private timeline = new Timeline();
@@ -831,6 +834,12 @@ export class Chat {
       const input = buildInput(text, attachments);
       const clientUserMessageId = this.uuid();
       const params = { threadId, input, clientUserMessageId };
+      if (this.onSideInput && !this.temporary && (!wasRunning || action === 'queue')) {
+        // Register before the server can request a tool, even if we disconnect
+        // before turn/start returns. Storage failure must not block chat.
+        await this.onSideInput(threadId, clientUserMessageId).catch(ignored);
+        this.ensure(rev);
+      }
       if (wasRunning !== this.state.running || (expected && expected !== this.state.turnId)) {
         throw new Error('远端轮次已变化，请核对后再发送。');
       }
@@ -1141,6 +1150,7 @@ export class Chat {
         this.change({
           rows: this.timeline.rows,
           requests: this.state.requests.filter((q) => q.params.turnId !== turn.id),
+          ...(current && this.state.hint === sideObserverHint ? { hint: undefined } : {}),
           ...(current
             ? {
                 turnId: undefined,
@@ -1161,6 +1171,12 @@ export class Chat {
         this.timeline.item(turnId, item, method === 'item/completed');
         this.change({
           rows: this.timeline.rows,
+          ...(this.state.hint === sideObserverHint &&
+          method === 'item/completed' &&
+          item.type === 'dynamicToolCall' &&
+          str(item.tool).endsWith('send_message_to_thread')
+            ? { hint: undefined }
+            : {}),
           ...(item.type === 'userMessage' ? { pending: undefined } : {}),
         });
         break;

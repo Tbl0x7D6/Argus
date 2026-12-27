@@ -7,33 +7,9 @@ import { readThread } from '../../src/core/history';
 import { quickRelease, type Chat } from '../../src/core/chat';
 import type { Params } from '../../src/core/rpc';
 import { type ModelRef, type ModelPreferences } from '../../src/core/models';
-import { fixture, until } from './fixture';
+import { catalogModel as model, fixture, until } from './fixture';
 import { connected, send } from './client';
 
-const model = (slug: string, context = 1048576) => ({
-  slug,
-  display_name: 'Shared name',
-  description: 'Test only',
-  visibility: 'list',
-  priority: 1,
-  supported_in_api: true,
-  supported_reasoning_levels: ['low', 'high', 'max'].map((effort) => ({
-    effort,
-    description: effort,
-  })),
-  default_reasoning_level: 'high',
-  shell_type: 'shell_command',
-  supports_reasoning_summaries: true,
-  support_verbosity: true,
-  base_instructions: 'do-not-cache-instructions',
-  truncation_policy: { mode: 'tokens', limit: 10000 },
-  supports_parallel_tool_calls: true,
-  experimental_supported_tools: [],
-  context_window: context,
-  effective_context_window_percent: 95,
-  input_modalities: ['text', 'image'],
-  prefer_websockets: false,
-});
 async function setup(t: TestContext, codeModeAt?: number) {
   const w = await fixture({ providers: ['alpha', 'beta'], delayMs: 12, codeModeAt });
   t.after(w.close);

@@ -208,7 +208,8 @@ export class Client implements Call {
     try {
       const info = await this.call<ServerInfo>('initialize', {
         clientInfo: { name: 'argus_mobile', title: 'Argus', version },
-        capabilities: { experimentalApi: true },
+        // The approval sheet always asks a human and only grants one invocation.
+        capabilities: { experimentalApi: true, requiredHumanApproval: true },
       });
       if (this.closed || this.proxyRevision !== revision) return;
       this.send({ method: 'initialized', params: {} });

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { availableCommands, commands, matches, parse } from '../src/core/commands';
-import { answers, decision, decisions, questions } from '../src/core/approvals';
+import { answers, approvalDetails, decision, decisions, questions } from '../src/core/approvals';
 import { Chat, type Runtime } from '../src/core/chat';
 import { ConnectionError } from '../src/core/transport';
 import type { Call, Request } from '../src/core/rpc';
@@ -40,6 +40,10 @@ test('approval results honor server choices, permissions never widen and structu
   assert.deepEqual(decisions(req), ['decline']);
   assert.throws(() => decision(req, 'accept'));
   assert.deepEqual(decision(req, 'decline'), { decision: 'decline' });
+  const human = { ...req, params: { kind: 'humanCommand', command: 'pwd', approvalId: 'one-off' } };
+  assert.deepEqual(approvalDetails(human), { title: '此命令需要你本人确认', detail: 'pwd' });
+  assert.deepEqual(decision(human, 'accept'), { decision: 'accept' });
+  assert.deepEqual(decisions(human), ['accept', 'decline', 'cancel']);
   const permissions = { fileSystem: { read: ['/work/project'] } };
   const permissionReq = {
     ...req,

@@ -6,6 +6,7 @@ import { currentTurn, history, readThread, type Thread } from '../../src/core/hi
 import { threadTools } from '../../src/core/threadTools';
 import { fixture, until } from './fixture';
 import { connected, makeWire, send } from './client';
+import { vault } from '../vault';
 
 const input = (text: string) => [{ type: 'text', text, text_elements: [] }];
 async function setup(t: TestContext, options: Parameters<typeof fixture>[0]) {
@@ -218,4 +219,120 @@ test('a stale side turn cannot send to the parent', async (t) => {
   await send(ws.side()!, 'send to the parent');
   assert.match(modelInput(3), /侧聊来源或轮次已变化/);
   assert.equal((await messages(id)).length, 1);
+});
+
+test('a detached side replays its request to both phones but a follower never writes and a lost receipt never triggers a second send', async (t) => {
+  const gate = Promise.withResolvers<void>();
+  t.after(() => gate.resolve());
+  let id = '';
+  const prompt = 'send this only once';
+  const { world, ws, main } = await setup(t, {
+    beforeReply: async (n) => {
+      if (n === 2) await gate.promise;
+    },
+    dynamicCall: (n) =>
+      n === 2 ? { tool: 'send_message_to_thread', args: { threadId: id, prompt } } : undefined,
+  });
+  await send(main, 'main');
+  id = main.id!;
+  const side = ws.side()!;
+  assert(await side.send('relay this message to the parent once'));
+  await until(() => world.requests.length === 2, 'side running');
+  const sid = side.id!;
+  ws.suspend();
+  await until(() => world.sessions.size === 0, 'all SSH sessions closed');
+  gate.resolve();
+
+  const observer = await connected(t, world);
+  const passive = observer.client!;
+  const dispatch = passive.onRequest;
+  let observed: number | string | undefined;
+  passive.onRequest = (r) => {
+    if (r.method === 'item/tool/call') observed = r.id;
+    dispatch(r);
+  };
+  const parent = await readThread(passive, id);
+  const child = await readThread(passive, sid);
+  assert.equal(observed, undefined);
+  observer.select(parent);
+  const reading = observer.side('', child)!;
+  await until(
+    () => observed !== undefined && !!reading.snapshot().hint,
+    'passive observer saw pending tool',
+  );
+  assert.equal(world.requests.length, 2);
+  const messages = async () =>
+    (await history(passive, id)).entries.filter((e) => e.item.type === 'userMessage');
+  assert.equal((await messages()).length, 1);
+
+  // Discard the first tool result after the parent has accepted the message.
+  // The shared service still has the same request when the phone reconnects.
+  let dropped = false;
+  const off = ws.subscribe(() => {
+    const client = ws.client;
+    if (!client || ws.snapshot().status !== 'ready') return;
+    off();
+    const reply = client.reply.bind(client);
+    client.reply = (rid, result) => {
+      if (rid === observed) dropped = true;
+      else reply(rid, result);
+    };
+  });
+  ws.foreground();
+  await until(() => dropped, 'same request replayed to originating phone');
+  await until(async () => (await messages()).length === 2, 'parent accepted message');
+  ws.suspend();
+  await until(() => world.sessions.size === 1, 'original connection closed');
+  ws.foreground();
+  await until(
+    () => !side.snapshot().running && !main.snapshot().running,
+    'side finished after replay',
+  );
+  const rows = await messages();
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows[1]!.item.content, input(prompt));
+  assert.equal(world.requests.length, 4);
+  await until(() => !reading.snapshot().running, 'passive subscriber saw completion');
+  assert.equal(reading.snapshot().hint, undefined);
+});
+
+test('a queued side prompt can be handled after closing the application on its originating device', async (t) => {
+  const gate = Promise.withResolvers<void>();
+  t.after(() => gate.resolve());
+  let id = '';
+  const prompt = 'queued side reply';
+  const { ws, world, main } = await setup(t, {
+    beforeReply: async (n) => {
+      if (n === 2) await gate.promise;
+    },
+    dynamicCall: (n) =>
+      n === 3 ? { tool: 'send_message_to_thread', args: { threadId: id, prompt } } : undefined,
+  });
+  const { hosts, values } = vault();
+  await hosts.save(world.host, false);
+  ws.editSideInputs = hosts.sideInputs(world.host);
+  await send(main, 'parent');
+  id = main.id!;
+  const side = ws.side()!;
+  assert(await side.send('first side prompt'));
+  await until(() => world.requests.length === 2, 'side started');
+  assert(await side.send('send my queued reply', 'queue'));
+  const sid = side.id!;
+  ws.dispose();
+  await until(() => world.sessions.size === 0, 'app closed');
+  gate.resolve();
+  await until(() => world.requests.length === 3, 'queue continued without a subscriber');
+  const fresh = await connected(t, world);
+  fresh.editSideInputs = hosts.sideInputs(world.host);
+  const rpc = fresh.client!;
+  fresh.select(await readThread(rpc, id));
+  const reopened = fresh.side('', await readThread(rpc, sid))!;
+  await until(
+    () => world.requests.length === 5 && !reopened.snapshot().running,
+    'queued tool finished',
+  );
+  const rows = (await history(rpc, id)).entries.filter((e) => e.item.type === 'userMessage');
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows[1]!.item.content, input(prompt));
+  assert(![...values.values()].some((v) => v.includes('queued')));
 });

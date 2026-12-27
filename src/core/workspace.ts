@@ -1,8 +1,14 @@
 import { Chat, type Runtime } from './chat';
-import { runThreadTool, toolName, toolResult } from './threadTools';
+import {
+  claimSideCall,
+  runThreadTool,
+  sideObserverHint,
+  toolName,
+  toolResult,
+} from './threadTools';
 import { MediaCache } from './mediaCache';
 import { Client, type Notice, type Request, type ServerInfo, type Ready } from './rpc';
-import { type Host } from './hosts';
+import type { EditSideInputs, Host, SideInput } from './hosts';
 import { HostModels, providerModels, type Launch, type Model, type ModelStorage } from './models';
 import {
   active,
@@ -65,6 +71,9 @@ export class Workspace {
   private reports = new Map<string, Usage & { sandbox?: string }>();
   private archiving = new Set<string>();
   private sideListing = 0;
+  // Temporary connections keep no persistent records.
+  private sideInputs: SideInput[] = [];
+  editSideInputs: EditSideInputs = async (change) => change(this.sideInputs);
   private scheduledSides?: ReturnType<typeof setTimeout>;
   private listeners = new Set<() => void>();
   private state: WorkspaceState = {
@@ -321,15 +330,29 @@ export class Workspace {
       name = toolName(req);
     const chat = main?.accepts(req) ? main : side?.accepts(req) ? side : undefined;
     if (name && rpc && main && chat) {
-      void runThreadTool(rpc, this.host, chat, main, name, req)
-        .then(
+      const handle = async () => {
+        if (chat.isSide && name === 'send_message_to_thread') {
+          const claim = await claimSideCall(rpc, chat, req, this.editSideInputs);
+          if (this.rpc !== rpc || !chat.accepts(req)) return;
+          if (claim === 'observer') {
+            // An error reply would also take the request away from the sender.
+            if (chat.snapshot().running) chat.hint(sideObserverHint);
+            return;
+          }
+          if (claim !== 'local') {
+            rpc.reply(req.id, toolResult('请核对主会话历史，不要重复发送。', false));
+            return;
+          }
+        }
+        const result = await runThreadTool(rpc, this.host, chat, main, name, req).then(
           (data) => toolResult(data),
           (error) => toolResult(message(error), false),
-        )
-        .then((result) => {
-          if (this.rpc === rpc && chat.accepts(req)) rpc.reply(req.id, result);
-        })
-        .catch((error) => chat.showError(error));
+        );
+        if (this.rpc === rpc && chat.accepts(req)) rpc.reply(req.id, result);
+      };
+      void handle().catch((error) => {
+        if (this.rpc === rpc && chat.accepts(req)) chat.showError(error);
+      });
       return;
     }
     if (chat?.request(req)) return;
@@ -616,6 +639,11 @@ export class Workspace {
       ...(attachments ? { attachments } : {}),
       lastReport: saved ? this.reports.get(saved.id) : undefined,
     });
+    side.onSideInput = (thread, clientId) =>
+      this.editSideInputs((entries) => {
+        entries.push({ thread, clientId, calls: [] });
+        if (entries.length > 64) entries.shift();
+      });
     this.change({ side });
     if (saved) void side.refresh();
     else if (question) void side.send(question).then(() => this.refreshSidesSoon());
@@ -662,6 +690,7 @@ export class Workspace {
     };
     this.drafts.clear();
     this.reports.clear();
+    this.sideInputs = [];
     this.media.clear();
     this.listeners.clear();
   }

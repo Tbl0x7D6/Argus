@@ -164,7 +164,7 @@ test('a stale idle row cannot archive a live turn or switch its permissions', as
   assert.equal((await readThread(rpc, id)).status?.type, 'active');
   assert(await main.stop());
 });
-test('remote directory, fuzzy @ lookup, structured references, image send and deferred read over SSH', async (t) => {
+test('remote directory, fuzzy @ lookup, structured references, image send and history read over SSH', async (t) => {
   const { world, ws, main, rpc } = await setup(t);
   const root = world.host.cwd!;
   const png = readFileSync('assets/icon.png');
@@ -200,8 +200,11 @@ test('remote directory, fuzzy @ lookup, structured references, image send and de
   assert.equal(restored.snapshot().joined, false);
   const image = restored.snapshot().rows.find((row) => row.kind === 'user')?.images?.[0]?.source;
   assert(image);
-  assert.equal(image.kind, 'deferred');
-  assert((await loadImage(rpc, id, image)).startsWith('data:image/'));
+  // The 0.177 series predates thread/images/read and returns the bytes in history.
+  const legacy = /\/0\.177\./.test(ws.snapshot().info?.userAgent ?? '');
+  assert.equal(image.kind, legacy ? 'inline' : 'deferred');
+  const actual = await loadImage(rpc, id, image);
+  assert(actual === inlineImage(png.toString('base64')), 'history should preserve the image bytes');
   const chats = await chatMatches(rpc, undefined);
   assert(chats.some((t) => t.path === 'thread://' + id));
   assert.deepEqual(await chatMatches(rpc, id), []);

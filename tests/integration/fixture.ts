@@ -74,6 +74,31 @@ function fixtureKey(passphrase?: string) {
   throw new Error('Could not generate a valid test key');
 }
 
+export const catalogModel = (slug: string, context = 1048576) => ({
+  slug,
+  display_name: 'Shared name',
+  description: 'Test only',
+  visibility: 'list',
+  priority: 1,
+  supported_in_api: true,
+  supported_reasoning_levels: ['low', 'high', 'max'].map((effort) => ({
+    effort,
+    description: effort,
+  })),
+  default_reasoning_level: 'high',
+  shell_type: 'shell_command',
+  supports_reasoning_summaries: true,
+  support_verbosity: true,
+  base_instructions: 'do-not-cache-instructions',
+  truncation_policy: { mode: 'tokens', limit: 10000 },
+  supports_parallel_tool_calls: true,
+  experimental_supported_tools: [],
+  context_window: context,
+  effective_context_window_percent: 95,
+  input_modalities: ['text', 'image'],
+  prefer_websockets: false,
+});
+
 export async function fixture(
   options: {
     holdAfter?: number;
@@ -295,15 +320,24 @@ export async function fixture(
   await once(model, 'listening');
   const address = model.address();
   if (!address || typeof address === 'string') throw new Error('Missing model port');
+  // The async question tool is gated by the model catalog, which varies by CLI release.
+  const asyncModel = 'fixture-async';
+  if (options.asyncAskAt) {
+    const model = {
+      ...catalogModel(asyncModel),
+      experimental_supported_tools: ['request_user_input_async'],
+    };
+    writeFileSync(home + '/models.json', JSON.stringify({ models: [model] }));
+  }
   writeFileSync(
     home + '/config.toml',
     [
-      'model = "gpt-5.4"',
+      'model = "' + (options.asyncAskAt ? asyncModel : 'gpt-5.4') + '"',
       'model_provider = "fixture"',
       'approval_policy = "on-request"',
       'sandbox_mode = "read-only"',
       'check_for_update_on_startup = false',
-      ...(options.asyncAskAt ? ['features.send_message_to_user_async = true'] : []),
+      ...(options.asyncAskAt ? ['model_catalog_json = "' + home + '/models.json"'] : []),
       '[model_providers.fixture]',
       'name = "Loopback"',
       'base_url = "http://127.0.0.1:' + address.port + '/v1"',

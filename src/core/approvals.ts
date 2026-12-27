@@ -19,6 +19,12 @@ export function decisions(request: Request): Choice[] {
 
 export function approvalDetails(request: Request) {
   const params = request.params;
+  if (request.method === 'item/commandExecution/requestApproval') {
+    if (params.kind === 'humanCommand')
+      return { title: '此命令需要你本人确认', detail: str(params.command) };
+    if (params.kind === 'writeStdin')
+      return { title: '允许向运行中的命令写入输入？', detail: str(params.command) };
+  }
   const network = obj(params.networkApprovalContext);
   if (network.host)
     return {

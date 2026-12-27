@@ -96,6 +96,10 @@ export interface SecretStorage {
   remove(key: string): Promise<void>;
 }
 
+// Only random input IDs and tool-call receipts. Never keep chat text here.
+export type SideInput = { thread: string; clientId: string; calls: string[] };
+export type EditSideInputs = <T>(change: (entries: SideInput[]) => T) => Promise<T>;
+
 // SecureStore can reject individual values above 2 KiB on some devices.
 // Publish a new immutable set of chunks before switching the manifest.
 export class Hosts {
@@ -127,6 +131,24 @@ export class Hosts {
   }
   remove(id: string) {
     return this.exclusive(() => this.removeProfile(id));
+  }
+
+  sideInputs(profile: Host): EditSideInputs {
+    return (change) =>
+      this.exclusive(async () => {
+        const current = (await this.readList()).find((h) => sameService(h, profile));
+        if (!current || current.disabled) throw new Error('连接已变化，请重新打开侧聊。');
+        const key = 'argus.inputs.' + profile.id;
+        const raw = (await this.storage.get(key)) ?? '[]';
+        const entries: SideInput[] = JSON.parse(raw);
+        const result = change(entries);
+        // Evict a whole input together with its receipts. Losing an individual
+        // receipt while retaining the input could cause a duplicate write.
+        while (new TextEncoder().encode(JSON.stringify(entries)).length > 1900) entries.shift();
+        const value = JSON.stringify(entries);
+        if (value !== raw) await this.storage.set(key, value);
+        return result;
+      });
   }
 
   setEnabled(id: string, enabled: boolean) {
@@ -340,7 +362,10 @@ export class Hosts {
       throw error;
     }
     if (previous?.secret !== next.secret) await this.forget(previous?.secret);
-    if (previous && !sameService(previous, next)) await this.forgetModels(id).catch(() => {});
+    if (previous && !sameService(previous, next)) {
+      await this.forgetModels(id).catch(() => {});
+      await this.storage.remove('argus.inputs.' + id).catch(() => {});
+    }
     return updated;
   }
 
@@ -350,6 +375,7 @@ export class Hosts {
     await this.publish(remaining);
     await this.forget(hosts.find((item) => item.id === id)?.secret);
     await this.forgetModels(id).catch(() => {});
+    await this.storage.remove('argus.inputs.' + id).catch(() => {});
     return remaining;
   }
 }

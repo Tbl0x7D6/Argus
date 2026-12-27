@@ -21,6 +21,27 @@ const host: Host = {
   fingerprint: 'SHA256:abc',
 };
 const password: Credential = { kind: 'password', value: 'local-test-credential' };
+test('side tool receipts are bounded and do not follow a host change or removal', async () => {
+  const { hosts } = vault();
+  await hosts.save(host, false);
+  const edit = hosts.sideInputs(host);
+  await edit((entries) => {
+    for (let i = 0; i < 40; i++)
+      entries.push({ thread: String(i), clientId: String(i), calls: ['示例'.repeat(8)] });
+  });
+  const recent = await edit((entries) => entries);
+  assert(recent.length > 0 && recent.length < 40 && recent.at(-1)?.thread === '39');
+  assert(recent.every((entry) => entry.calls.length === 1));
+  const moved = { ...host, fingerprint: 'SHA256:new' };
+  await hosts.save(moved, false);
+  await assert.rejects(edit((entries) => entries));
+  assert.deepEqual(await hosts.sideInputs(moved)((entries) => entries), []);
+  await hosts.sideInputs(moved)((entries) => entries.push(recent[0]!));
+  await hosts.remove(moved.id);
+  await hosts.save(moved, false);
+  assert.deepEqual(await hosts.sideInputs(moved)((entries) => entries), []);
+});
+
 test('SSH endpoint parser supports IPv6 and blocks option, path and password fragments', () => {
   assert.deepEqual(parseEndpoint('ssh://dev@ATLAS.example.org:2202/'), {
     user: 'dev',

@@ -490,3 +490,38 @@ test('idle main and side detect a later desktop run without status pushes and on
   assert.equal(observer.snapshot().draft, '留在本机');
   assert.equal(w.requests.length, 3);
 });
+
+test('the shared server runs commands and continues after an async question with no client connected', async (t) => {
+  const gate = Promise.withResolvers<void>();
+  const w = await fixture({
+    toolBurstAt: 1,
+    asyncAskAt: 2,
+    delayMs: 10,
+    beforeReply: async (n) => {
+      if (n === 1) await gate.promise;
+    },
+  });
+  t.after(w.close);
+  t.after(() => gate.resolve());
+  const phone = workspace(w);
+  t.after(() => phone.dispose());
+  await phone.open();
+  phone.select();
+  const chat = phone.snapshot().main!;
+  assert(await chat.send('run and ask'));
+  await until(() => w.requests.length === 1, 'first model request');
+  phone.suspend();
+  await until(() => w.sessions.size === 0, 'all SSH sessions closed');
+  gate.resolve();
+  await until(() => w.requests.length === 3, 'server continued past shell and async question');
+  assert.equal(w.sessions.size, 0);
+  phone.foreground();
+  await until(
+    () => !!chat.pendingInput && !chat.snapshot().running,
+    'history and async question restored',
+  );
+  assert.equal(chat.snapshot().requests.length, 0);
+  const rows = (await history(phone.client!, chat.id!)).entries;
+  assert(rows.some((e) => e.item.type === 'commandExecution' && e.item.status === 'completed'));
+  assert.equal(w.requests.length, 3);
+});

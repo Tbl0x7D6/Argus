@@ -10,7 +10,7 @@ import {
   type Thread,
   type Turn,
 } from './history';
-import type { Host } from './hosts';
+import type { EditSideInputs, Host } from './hosts';
 import type { Chat } from './chat';
 import { userText } from './timeline';
 import type { Call, Params, Request } from './rpc';
@@ -33,7 +33,8 @@ export const threadTools = [
   {
     type: 'namespace',
     name: 'codex_app',
-    description: 'Codex conversations on the current SSH host.',
+    description:
+      'Client-assisted access to other Codex conversations on this SSH host. Use only for explicit cross-conversation work, never for routine workspace tasks.',
     tools: [
       tool(
         'read_thread',
@@ -303,6 +304,48 @@ async function read(rpc: Call, hostId: string, args: Params) {
     page: { order: 'newest_first', limit, nextCursor, hasMore: !!nextCursor },
     turns,
   };
+}
+
+// A resumed request is broadcast. Only the client that submitted the opening
+// user message can write. Queue IDs are not turn IDs, and subsequent steers
+// must not transfer ownership to a second client.
+export const sideObserverHint = '当前设备仅跟随。请在发起本轮的设备上打开侧聊，或在桌面端处理。';
+export async function claimSideCall(rpc: Call, side: Chat, req: Request, edit: EditSideInputs) {
+  const thread = side.snapshot().thread!;
+  const turnId = side.snapshot().turnId || str(req.params.turnId);
+  const call = str(req.params.callId);
+  if (!turnId || !call) return 'invalid';
+  const items =
+    thread.historyMode === 'legacy'
+      ? (
+          await rpc.call<Page<Turn>>('thread/turns/list', {
+            threadId: thread.id,
+            sortDirection: 'desc',
+            limit: 1,
+            itemsView: 'full',
+          })
+        ).data.find((t) => t.id === turnId)?.items
+      : (
+          await rpc.call<Page<Entry>>('thread/items/list', {
+            threadId: thread.id,
+            turnId,
+            sortDirection: 'asc',
+            limit: 8,
+            deferImages: true,
+            deferOutput: { commandExecution: true, mcpToolCall: true },
+          })
+        ).data
+          .filter((e) => e.turnId === turnId)
+          .map((e) => e.item);
+  const clientId = str(items?.find((item) => item.type === 'userMessage')?.clientId);
+  if (!clientId || !side.accepts(req)) return 'observer';
+  return edit((entries) => {
+    const entry = entries.find((e) => e.thread === thread.id && e.clientId === clientId);
+    if (!entry) return 'observer';
+    if (entry.calls.includes(call)) return 'duplicate';
+    entry.calls.push(call);
+    return 'local';
+  });
 }
 
 export async function runThreadTool(
