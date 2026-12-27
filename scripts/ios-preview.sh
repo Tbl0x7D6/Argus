@@ -45,6 +45,8 @@ if [[ "$platform" != device ]]; then
 fi
 if [[ "$platform" != simulator ]]; then
   build iphoneos 'iOS' CODE_SIGNING_ALLOWED=NO
+  # Static libraries can leave local source paths in the unsigned device binary.
+  xcrun strip -S -x "$app/Argus"
   archive="Argus-$version-unsigned.ipa"
   mkdir "$work/Payload"
   mv "$app" "$work/Payload/"

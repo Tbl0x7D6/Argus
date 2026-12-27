@@ -1,4 +1,5 @@
 const {
+  withAppBuildGradle,
   withGradleProperties,
   withAndroidManifest,
   withDangerousMod,
@@ -8,6 +9,16 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 
 module.exports = (config) => {
+  config = withAppBuildGradle(config, (mod) => {
+    // React Native headers can embed the builder's home in __FILE__ even
+    // after stripping the release libraries.
+    const flags = `android.defaultConfig.externalNativeBuild.cmake.cppFlags(
+    "-ffile-prefix-map=\${gradle.gradleUserHomeDir.absolutePath}=/gradle",
+    "-ffile-prefix-map=\${rootDir.parentFile.absolutePath}=/src"
+)`;
+    if (!mod.modResults.contents.includes(flags)) mod.modResults.contents += '\n' + flags + '\n';
+    return mod;
+  });
   config = withGradleProperties(config, (mod) => {
     const key = 'reactNativeArchitectures';
     mod.modResults = mod.modResults.filter((entry) => entry.key !== key);

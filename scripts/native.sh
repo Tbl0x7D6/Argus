@@ -5,7 +5,14 @@ mod="$PWD"
 cd rust
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 build() {
-  cargo rustc --locked --release --target "$1" --lib --crate-type "$2"
+  # Source locations in panic messages can otherwise include the builder's
+  # username. Encoded flags also support project paths containing spaces.
+  local sep=$'\x1f' flags="${RUSTFLAGS:-}"
+  flags="${CARGO_ENCODED_RUSTFLAGS:-${flags// /$sep}}"
+  flags="${flags:+$flags$sep}--remap-path-prefix=$HOME=/builder"
+  flags+="$sep--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+  flags+="$sep--remap-path-prefix=$mod=/argus-ssh"
+  CARGO_ENCODED_RUSTFLAGS="$flags" cargo rustc --locked --release --target "$1" --lib --crate-type "$2"
 }
 case "${1:-}" in
   ios)
