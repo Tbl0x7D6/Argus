@@ -4,6 +4,11 @@
 
 <h1 align="center">Argus</h1>
 
+<p align="center">
+  <a href="https://github.com/Tbl0x7D6/Argus/actions/workflows/ci.yml"><img src="https://github.com/Tbl0x7D6/Argus/actions/workflows/ci.yml/badge.svg?branch=main" alt="主分支构建状态"></a>
+  <a href="https://github.com/Tbl0x7D6/Argus/releases/latest"><img src="https://img.shields.io/github/v/release/Tbl0x7D6/Argus?label=Release&color=555" alt="最新正式版本"></a>
+</p>
+
 <p align="center">在 iPhone、iPad 和 Android 上，接着服务器的 Codex 会话工作。</p>
 
 <p align="center">

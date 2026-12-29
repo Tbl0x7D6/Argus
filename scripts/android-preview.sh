@@ -17,6 +17,12 @@ npx --no-install expo prebuild --platform android --no-install
 (cd android && ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a --console=plain "$@")
 
 mkdir -p "dist/android"
+if [[ "${ARGUS_UNSIGNED_APK:-}" == 1 ]]; then
+  input="$root/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+  "$tools/zipalign" -c -P 16 4 "$input"
+  cp "$input" dist/android/unsigned.apk
+  exit 0
+fi
 out="$root/dist/android/Argus-$version-arm64.apk"
 input="$root/android/app/build/outputs/apk/release/app-release.apk"
 private="${ARGUS_SIGNING_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/argus-mobile/.local-signing}/android"

@@ -17,6 +17,10 @@ module.exports = (config) => {
     "-ffile-prefix-map=\${rootDir.parentFile.absolutePath}=/src"
 )`;
     if (!mod.modResults.contents.includes(flags)) mod.modResults.contents += '\n' + flags + '\n';
+    // CI signs on a separate runner, without executing Gradle in the signing job.
+    if (process.env.ARGUS_UNSIGNED_APK === '1') {
+      mod.modResults.contents += '\nandroid.buildTypes.release.signingConfig = null\n';
+    }
     return mod;
   });
   config = withGradleProperties(config, (mod) => {
