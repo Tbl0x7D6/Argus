@@ -1,6 +1,6 @@
 import { sameService, type Host, type Hosts, type PinAction } from './hosts';
 import type { Thread } from './history';
-import type { Workspace } from './workspace';
+import type { BackgroundOptions, Workspace } from './workspace';
 
 type SessionState = {
   connections: Workspace[];
@@ -15,6 +15,7 @@ export class Sessions {
   private state: SessionState = { connections: [], search: '', archived: false };
   private listeners = new Set<() => void>();
   private paused = false;
+  private background?: BackgroundOptions;
   private closed = false;
 
   constructor(private hosts: Hosts) {}
@@ -49,7 +50,7 @@ export class Sessions {
         // Even if local storage is locked, an archived ID is excluded by thread/list.
       });
     };
-    if (this.paused) ws.suspend();
+    if (this.paused) ws.suspend(this.background);
     const { search, archived } = this.state;
     if (ws.snapshot().search !== search || ws.snapshot().archived !== archived)
       void ws.list(search, archived);
@@ -101,12 +102,14 @@ export class Sessions {
       this.state.connections.map((ws) => ws.list(search, archived, more ? 'more' : 'replace')),
     );
   }
-  suspend() {
+  suspend(background?: BackgroundOptions) {
     this.paused = true;
-    for (const ws of this.state.connections) ws.suspend();
+    this.background = background;
+    for (const ws of this.state.connections) ws.suspend(background);
   }
   foreground() {
     this.paused = false;
+    this.background = undefined;
     for (const ws of this.state.connections) ws.foreground();
   }
   dispose() {

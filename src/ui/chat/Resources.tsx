@@ -1,8 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, Text, View } from 'react-native';
-import * as Clipboard from 'expo-clipboard';
-import * as DocumentPicker from 'expo-document-picker';
-import { File, Paths } from 'expo-file-system';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Image,
+  Keyboard,
+  Pressable,
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
 import {
   AtSign,
   Boxes,
@@ -12,10 +17,12 @@ import {
   FolderOpen,
   Globe,
   Image as Picture,
+  Images,
   Link,
   MessageSquare,
   Plug,
   Puzzle,
+  Quote,
   SquareTerminal,
   X,
 } from 'lucide-react-native';
@@ -25,13 +32,21 @@ import {
   remoteResources,
   type Attachment,
   type Mention,
+  type PickedImage,
 } from '../../core/resources';
 import type { Chat } from '../../core/chat';
 import type { Workspace } from '../../core/workspace';
 import type { Call } from '../../core/rpc';
-import { maxImageBytes } from '../../core/files';
-import { inlineImage } from '../../core/media';
+import { message } from '../../core/transport';
+import {
+  pastedImages,
+  pickImages,
+  type ImagePasteEvent,
+  type ImageSource,
+} from '../../platform/images';
 import { Caption, IconButton, MenuRow, Rule, Sheet, common, useColors } from '../parts';
+import { Lightbox } from '../messages/Media';
+import { QuoteSheet } from '../messages/Selection';
 
 const icons = {
   file: FileText,
@@ -41,40 +56,48 @@ const icons = {
   skill: Boxes,
   app: Plug,
   link: Link,
+  quote: Quote,
 };
-export async function pickImage(chat: Chat, paste = false) {
-  try {
-    if (paste) {
-      const value = await Clipboard.getImageAsync({ format: 'png' });
-      if (!value) throw new Error('剪贴板里没有图片。');
-      chat.attach({ kind: 'image', name: '粘贴的图片', uri: inlineImage(value.data) });
-      return;
-    }
-    const result = await DocumentPicker.getDocumentAsync({
-      type: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
-      copyToCacheDirectory: true,
-      multiple: false,
-    });
-    if (result.canceled) return;
-    const asset = result.assets[0]!,
-      file = new File(asset.uri);
-    try {
-      if (file.size > maxImageBytes) throw new Error('请选择 8 MB 以内的图片。');
-      chat.attach({ kind: 'image', name: asset.name, uri: inlineImage(await file.base64()) });
-    } finally {
-      if (file.uri.startsWith(Paths.cache.uri.replace(/\/?$/, '/')) && file.exists) file.delete();
-    }
-  } catch (e) {
-    chat.showError(e);
+
+export function useImageAttachments(chat: Chat) {
+  const [jobs, setJobs] = useState(0);
+  const [error, setError] = useState<string>();
+  const clear = () => setError(undefined);
+  function begin() {
+    clear();
+    setJobs((n) => n + 1);
   }
+  // Clipboard pastes can overlap while a large photo is still being decoded.
+  async function finish(read: () => PickedImage[] | Promise<PickedImage[]>) {
+    try {
+      const items = await read();
+      if (items.length) chat.attach(...items);
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setJobs((n) => Math.max(0, n - 1));
+    }
+  }
+  function pick(source: ImageSource) {
+    if (jobs) return;
+    Keyboard.dismiss();
+    begin();
+    void finish(() => pickImages(source, chat.snapshot().attachments.length));
+  }
+  function paste({ nativeEvent }: ImagePasteEvent) {
+    if ('pending' in nativeEvent) begin();
+    else void finish(() => pastedImages(nativeEvent));
+  }
+  return { busy: jobs > 0, pick, paste, error, clear };
 }
+
 export function AddSheet({ close, run }: { close: () => void; run: (key: string) => void }) {
   return (
     <Sheet title="添加与工具" close={close}>
       <MenuRow
-        icon={Picture}
-        title="从文件选取图片"
-        subtitle="PNG、JPEG、GIF 或 WebP，合计 8 MB 以内"
+        icon={Images}
+        title="从相册选择"
+        subtitle="可多选，图片合计不超过 8 MB"
         testID="add-image"
         onPress={() => run('image')}
       />
@@ -83,6 +106,12 @@ export function AddSheet({ close, run }: { close: () => void; run: (key: string)
         title="粘贴图片"
         testID="paste-image"
         onPress={() => run('paste')}
+      />
+      <MenuRow
+        icon={Picture}
+        title="从文件选取图片"
+        testID="add-image-file"
+        onPress={() => run('image-file')}
       />
       <MenuRow
         icon={AtSign}
@@ -118,61 +147,111 @@ export function AddSheet({ close, run }: { close: () => void; run: (key: string)
 export function AttachmentBar({
   items,
   remove,
+  annotate,
   inline = false,
 }: {
   items: Attachment[];
   remove: (index: number) => void;
+  annotate: (id: string, note: string) => void;
   inline?: boolean;
 }) {
   const c = useColors();
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const [preview, setPreview] = useState<string | PickedImage>();
+  const quote = items.find((item) => item.kind === 'quote' && item.id === preview);
   return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      keyboardShouldPersistTaps="always"
-      style={{ maxHeight: 60, flexGrow: 0 }}
-      contentContainerStyle={{ paddingTop: inline ? 0 : 7, gap: 7, paddingHorizontal: 5 }}
-    >
-      {items.map((item, i) => {
-        const Glyph = item.kind === 'image' ? Picture : icons[item.kind];
-        return (
-          <View
-            key={i}
-            style={[
-              common.row,
-              {
-                gap: 6,
-                backgroundColor: c.fill,
-                paddingLeft: item.kind === 'image' ? 3 : 9,
-                borderRadius: 14,
-                maxWidth: inline ? 145 : 216,
-                height: item.kind === 'image' ? 50 : 40,
-              },
-            ]}
-          >
-            {item.kind === 'image' ? (
-              <Image
-                style={{ width: 44, height: 44, borderRadius: 11 }}
-                source={{ uri: item.uri }}
+    <>
+      <ScrollView
+        ref={scroll}
+        onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: true })}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="always"
+        style={{ maxHeight: 60, flexGrow: 0 }}
+        contentContainerStyle={{ paddingTop: inline ? 0 : 7, gap: 7, paddingHorizontal: 5 }}
+      >
+        {items.map((item, i) => {
+          const Glyph = item.kind === 'image' ? Picture : icons[item.kind];
+          return (
+            <View
+              key={item.kind === 'quote' ? item.id : i}
+              style={[
+                common.row,
+                {
+                  gap: 6,
+                  backgroundColor: c.fill,
+                  paddingLeft: item.kind === 'image' ? 3 : 9,
+                  borderRadius: 14,
+                  maxWidth: inline ? 145 : 216,
+                  height: item.kind === 'image' ? 50 : 40,
+                },
+              ]}
+            >
+              {item.kind === 'quote' ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={'查看引用 ' + item.name}
+                  accessibilityHint={item.response ? '可为这段引用添加备注' : undefined}
+                  testID={'quote-' + i}
+                  style={[common.row, { flexShrink: 1, gap: 6, height: 40 }]}
+                  onPress={() => setPreview(item.id)}
+                >
+                  <Quote size={15} color={c.sub} />
+                  <View style={{ flexShrink: 1 }}>
+                    <Text style={{ fontSize: 13, color: c.fg }} numberOfLines={1}>
+                      {item.name}
+                    </Text>
+                    {item.annotation ? (
+                      <Text style={{ fontSize: 11, color: c.sub }} numberOfLines={1}>
+                        {item.annotation}
+                      </Text>
+                    ) : null}
+                  </View>
+                </Pressable>
+              ) : item.kind === 'image' ? (
+                <Pressable
+                  accessibilityRole="imagebutton"
+                  accessibilityLabel={'预览图片 ' + item.name}
+                  testID={'preview-image-' + i}
+                  onPress={() => setPreview(item)}
+                >
+                  <Image
+                    style={{ width: 44, height: 44, borderRadius: 11 }}
+                    source={{ uri: item.uri }}
+                  />
+                </Pressable>
+              ) : (
+                <>
+                  <Glyph size={16} color={c.sub} />
+                  <Text style={{ fontSize: 13, color: c.fg, flexShrink: 1 }} numberOfLines={1}>
+                    {item.name}
+                  </Text>
+                </>
+              )}
+              <IconButton
+                icon={X}
+                label={'移除 ' + item.name}
+                testID={'remove-attachment-' + i}
+                size={14}
+                style={{ width: 33, height: 37 }}
+                onPress={() => remove(i)}
               />
-            ) : (
-              <Glyph size={16} color={c.sub} />
-            )}
-            <Text style={{ fontSize: 13, color: c.fg, flexShrink: 1 }} numberOfLines={1}>
-              {item.name}
-            </Text>
-            <IconButton
-              icon={X}
-              label={'移除 ' + item.name}
-              testID={'remove-attachment-' + i}
-              size={14}
-              style={{ width: 33, height: 37 }}
-              onPress={() => remove(i)}
-            />
-          </View>
-        );
-      })}
-    </ScrollView>
+            </View>
+          );
+        })}
+      </ScrollView>
+      {typeof preview === 'object' && (
+        <Lightbox uri={preview.uri} alt={preview.name} close={() => setPreview(undefined)} />
+      )}
+      {quote?.kind === 'quote' ? (
+        <QuoteSheet
+          key={quote.id}
+          quote={quote}
+          close={() => setPreview(undefined)}
+          save={quote.response ? (note) => annotate(quote.id, note) : undefined}
+        />
+      ) : null}
+    </>
   );
 }
 type Category = 'file' | 'thread' | 'skill' | 'plugin' | 'app';

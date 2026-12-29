@@ -1,7 +1,12 @@
 import { useMemo } from 'react';
+import { useRecyclingState } from '@shopify/flash-list';
 import { Alert, StyleSheet } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import { EnrichedMarkdownText, type MarkdownStyle } from 'react-native-enriched-markdown';
+import {
+  EnrichedMarkdownText,
+  type MarkdownStyle,
+  type TextContextMenuItem,
+} from 'react-native-enriched-markdown';
 import type { Call } from '../../core/rpc';
 import { markdownParts } from '../../core/media';
 import { mathMarkdown } from '../../core/markdown';
@@ -12,6 +17,7 @@ import { useSave } from '../tools/Download';
 import { ImageTile } from './Media';
 import { automaticRoot } from '../../core/visualization';
 import { VisualizationTile } from './Visualization';
+import { CodeSelection } from './Selection';
 
 type Props = {
   text: string;
@@ -22,7 +28,7 @@ type Props = {
   codexHome?: string;
   live?: boolean;
   small?: boolean;
-  quote?: (text: string) => void;
+  items?: TextContextMenuItem[];
   openFile: (path: string) => void;
   openWeb: (url: string) => void;
 };
@@ -36,13 +42,14 @@ export function Markdown({
   codexHome,
   live,
   small,
-  quote,
+  items,
   openFile,
   openWeb,
 }: Props) {
   const c = useColors(),
     scale = textScale[usePreferences().textSize],
     save = useSave();
+  const [code, setCode] = useRecyclingState<string | undefined>(undefined, [threadId, messageId]);
   const parts = useMemo(
     () =>
       markdownParts(text, cwd, messageId ? { live: !!live } : undefined).map((part) =>
@@ -138,19 +145,6 @@ export function Markdown({
       },
     };
   }, [c, small, scale]);
-  const items = useMemo(
-    () =>
-      quote
-        ? [
-            {
-              text: '在侧边会话中提问',
-              icon: 'text.bubble',
-              onPress: ({ text }: { text: string }) => quote(text),
-            },
-          ]
-        : undefined,
-    [quote],
-  );
   // Only agent messages opt in to executable visualizations. File previews stay inert.
   return (
     <>
@@ -176,12 +170,20 @@ export function Markdown({
             selectable
             streamingAnimation={!!live}
             contextMenuItems={items}
+            onCodeBlockPress={items ? (event) => setCode(event.code) : undefined}
+            selectionMenuConfig={{
+              copy: { label: '复制' },
+              copyAsMarkdown: { label: '复制 Markdown' },
+            }}
             onLinkPress={(event) => followLink(event.url)}
             onLinkLongPress={(event) => followLink(event.url, true)}
             onCopyPress={(event) => void Clipboard.setStringAsync(event.code)}
           />
         ),
       )}
+      {code && items ? (
+        <CodeSelection text={code} items={items} scale={scale} close={() => setCode(undefined)} />
+      ) : null}
     </>
   );
 }

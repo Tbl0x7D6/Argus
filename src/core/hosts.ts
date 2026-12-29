@@ -1,4 +1,6 @@
 import type { ModelMemory, ModelPreferences } from './models';
+import { SecretChunks, type SecretStorage } from './secretStorage';
+export type { SecretStorage } from './secretStorage';
 
 export type AuthKind = 'password' | 'key';
 export type Credential = { kind: AuthKind; value: string; passphrase?: string };
@@ -90,24 +92,19 @@ export function login(host: Host, credential?: Credential): Login {
   return { host: address, user, port, binary, socket, fingerprint, credential };
 }
 
-export interface SecretStorage {
-  get(key: string): Promise<string | null>;
-  set(key: string, value: string): Promise<void>;
-  remove(key: string): Promise<void>;
-}
-
 // Only random input IDs and tool-call receipts. Never keep chat text here.
 export type SideInput = { thread: string; clientId: string; calls: string[] };
 export type EditSideInputs = <T>(change: (entries: SideInput[]) => T) => Promise<T>;
 
-// SecureStore can reject individual values above 2 KiB on some devices.
-// Publish a new immutable set of chunks before switching the manifest.
 export class Hosts {
   private readonly index = 'argus.hosts.v1';
+  private readonly chunks: SecretChunks;
   constructor(
     private storage: SecretStorage,
-    private uuid: () => string,
-  ) {}
+    uuid: () => string,
+  ) {
+    this.chunks = new SecretChunks(storage, uuid);
+  }
 
   // A background/foreground transition can temporarily mount two sheets.
   // Serialize the index read-modify-write and keep readers out of chunk cleanup.
@@ -196,7 +193,7 @@ export class Hosts {
     return this.exclusive(async () => {
       const ref = await this.storage.get('argus.models.' + host.id);
       if (!ref) return {};
-      const { binding, data } = JSON.parse(await this.read(ref));
+      const { binding, data } = JSON.parse(await this.chunks.read(ref));
       return sameService(binding, host) ? data : {};
     });
   }
@@ -207,18 +204,10 @@ export class Hosts {
       const { id, user, host, port, fingerprint, binary, socket } = profile;
       const binding = { id, user, host, port, fingerprint, binary, socket };
       const key = 'argus.models.' + id;
-      const old = await this.storage.get(key);
       let payload = JSON.stringify({ binding, data });
       if (payload.length > 140000)
         payload = JSON.stringify({ binding, data: { bindings: data.bindings } });
-      const ref = await this.store(payload);
-      try {
-        await this.storage.set(key, ref);
-      } catch (e) {
-        await this.forget(ref);
-        throw e;
-      }
-      await this.forget(old);
+      await this.chunks.replace(key, payload);
     });
   }
   private async forgetModels(id: string) {
@@ -226,66 +215,21 @@ export class Hosts {
     const old = await this.storage.get(key);
     if (old) {
       await this.storage.remove(key);
-      await this.forget(old);
+      await this.chunks.forget(old);
     }
-  }
-
-  private async store(data: string) {
-    const key = 'argus.' + this.uuid();
-    const chunks: string[] = [];
-    let chunk = '';
-    for (const char of data) {
-      if (chunk.length >= 560) {
-        chunks.push(chunk);
-        chunk = '';
-      }
-      chunk += char;
-    }
-    if (chunk) chunks.push(chunk);
-    if (chunks.length > 256) throw new Error('保存内容过大。');
-    const ref = key + '.' + chunks.length;
-    try {
-      for (let i = 0; i < chunks.length; i++) await this.storage.set(key + '.' + i, chunks[i]!);
-      return ref;
-    } catch (error) {
-      await this.forget(ref);
-      throw error;
-    }
-  }
-
-  private keys(ref: string) {
-    const match = /^(argus\.[\w-]+)\.(\d+)$/.exec(ref);
-    if (!match || !Number(match[2]) || Number(match[2]) > 256)
-      throw new Error('本机凭据索引损坏。');
-    return Array.from({ length: Number(match[2]) }, (_, i) => match[1] + '.' + i);
-  }
-
-  private async read(ref: string) {
-    let data = '';
-    for (const key of this.keys(ref)) {
-      const part = await this.storage.get(key);
-      if (part === null) throw new Error('本机保存的数据不完整，请重新输入。');
-      data += part;
-    }
-    return data;
-  }
-
-  private async forget(ref?: string | null) {
-    if (ref)
-      await Promise.all(this.keys(ref).map((key) => this.storage.remove(key).catch(() => {})));
   }
 
   private async readList(): Promise<Host[]> {
     const ref = await this.storage.get(this.index);
     if (!ref) return [];
-    const items = JSON.parse(await this.read(ref)) as Host[];
+    const items = JSON.parse(await this.chunks.read(ref)) as Host[];
     if (!Array.isArray(items)) throw new Error('无法读取连接列表。');
     return items;
   }
 
   private async readCredential(host: Host): Promise<Credential | undefined> {
     if (!host.secret || !host.fingerprint) return;
-    const saved = JSON.parse(await this.read(host.secret)) as {
+    const saved = JSON.parse(await this.chunks.read(host.secret)) as {
       binding: Host;
       credential: Credential;
     };
@@ -298,16 +242,8 @@ export class Hosts {
     return saved.credential;
   }
 
-  private async publish(hosts: Host[]) {
-    const old = await this.storage.get(this.index);
-    const ref = await this.store(JSON.stringify(hosts));
-    try {
-      await this.storage.set(this.index, ref);
-    } catch (error) {
-      await this.forget(ref);
-      throw error;
-    }
-    await this.forget(old);
+  private publish(hosts: Host[]) {
+    return this.chunks.replace(this.index, JSON.stringify(hosts));
   }
 
   private async writeProfile(profile: Host, remember: boolean, secret?: Credential) {
@@ -343,7 +279,7 @@ export class Hosts {
         delete next.models;
     }
     if (remember && secret && profile.fingerprint && secret.kind === profile.auth) {
-      next.secret = await this.store(
+      next.secret = await this.chunks.store(
         JSON.stringify({
           binding: { id, user, host, port, fingerprint, auth },
           credential: secret,
@@ -358,10 +294,10 @@ export class Hosts {
     try {
       await this.publish(updated);
     } catch (error) {
-      if (next.secret !== previous?.secret) await this.forget(next.secret);
+      if (next.secret !== previous?.secret) await this.chunks.forget(next.secret);
       throw error;
     }
-    if (previous?.secret !== next.secret) await this.forget(previous?.secret);
+    if (previous?.secret !== next.secret) await this.chunks.forget(previous?.secret);
     if (previous && !sameService(previous, next)) {
       await this.forgetModels(id).catch(() => {});
       await this.storage.remove('argus.inputs.' + id).catch(() => {});
@@ -373,7 +309,7 @@ export class Hosts {
     const hosts = await this.readList();
     const remaining = hosts.filter((item) => item.id !== id);
     await this.publish(remaining);
-    await this.forget(hosts.find((item) => item.id === id)?.secret);
+    await this.chunks.forget(hosts.find((item) => item.id === id)?.secret);
     await this.forgetModels(id).catch(() => {});
     await this.storage.remove('argus.inputs.' + id).catch(() => {});
     return remaining;

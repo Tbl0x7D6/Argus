@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { pinnedThreads } from '../../src/core/history';
 import { Sessions } from '../../src/core/sessions';
 import { sidebar } from '../../src/core/sidebar';
@@ -101,8 +102,24 @@ test('two independent SSH conversations keep drafts, pins and live connections a
   assert.equal(view().pins.length, 0);
   await sessions.list('', false);
 
-  sessions.suspend();
+  sessions.suspend({ keepSsh: true, delay });
+  for (const connection of a.world.sessions) connection.end();
+  await until(() => a.ws.snapshot().status === 'paused', 'background disconnect');
+  await delay(1200);
+  assert.equal(a.ws.client, undefined);
+  assert.equal(a.world.stats.auth, 1);
+  assert.equal(b.ws.client, clients[1]);
+  sessions.foreground();
+  await until(() => a.ws.snapshot().status === 'ready', 'reconnect on return');
+  assert.equal(a.world.stats.auth, 2);
+  assert.equal(b.world.stats.auth, 1);
+  assert.equal(b.ws.client, clients[1]);
+  sessions.suspend({ keepSsh: false, delay });
   assert(sessions.snapshot().connections.every((ws) => ws.snapshot().status === 'paused'));
+  await until(
+    () => !a.world.sessions.size && !b.world.sessions.size,
+    'disabled service closes SSH',
+  );
   sessions.foreground();
   await until(
     () =>

@@ -24,6 +24,7 @@ Android 构建会读取 `ANDROID_HOME` 或 `ANDROID_SDK_ROOT`。多版本 NDK �
 | [src/platform](../src/platform) | 本机凭据、语音录制、加密图片缓存、文件导出 |
 | [src/terminal](../src/terminal) | 交互终端及键盘控制 |
 | [modules/argus-ssh](../modules/argus-ssh) | SSH、远端代理、PTY 和原生桥接 |
+| [modules/argus-images](../modules/argus-images) | 输入框图片粘贴、相册照片缩放和转码 |
 | [plugins](../plugins) · [scripts](../scripts) | Expo 工程配置、资源生成和构建脚本 |
 
 `Sessions` 管理多个连接的焦点与生命周期。每个 `Workspace` 维护一台主机的传输、主会话、侧聊和草稿。打开历史记录使用只读查询。发送、跟随或回应远端交互时才按需订阅。协议边界和断线验证见[离线执行与重新接入](app-server.md)。
@@ -38,8 +39,11 @@ Android 构建会读取 `ANDROID_HOME` 或 `ANDROID_SDK_ROOT`。多版本 NDK �
 
 移动端改动还可按以下步骤复查。
 
+- 在主会话和侧聊里分别粘贴文字和截图，从系统相册按相反顺序选两张照片，核对草稿、缩略图和发送顺序。取消选择或超出总大小时应保留原草稿。相册和剪贴板图片在本机转为长边最多 3072 像素的静态图，从文件选取则保留原始字节。
 - 在真实 SSH 终端输出带行号的长文本，例如 `seq 1 1000`。上下滑动正文，再拖动右侧滑块来回定位。浏览历史时不应唤起键盘或向远端输入字符。轻点正文后应能继续输入。
+- Android 同时连接两台主机，开启终端和侧聊后按 Home。确认 SSH 无需重新登录，运行中的侧聊可按明确指令读取主会话，空闲后双方都取消订阅。断开一台后仍应保留服务，全部断开后应停止。用 `adb shell dumpsys activity services app.argus.mobile` 检查 `SshSessionService`。
 - 在草稿中间放置光标，打开语音输入。取消或切到后台时应停止录音并保留草稿。明确选择转写后，识别结果应插入光标位置，等待手动发送。使用实际 DeepSeek 凭据会产生费用。
+- 开启润色后复制预设、修改并保存，重启后确认长提示词完整。临时关闭润色应只发起转写。润色时点「直接使用原文」，迟到的回复不应覆盖草稿。自动化测试使用模拟响应，无需真实密钥。
 
 ## 本地预览包
 

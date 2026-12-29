@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Text, View } from 'react-native';
 import { requestRecordingPermissionsAsync } from 'expo-audio';
 import { Check, Mic } from 'lucide-react-native';
-import { Recording, speechKey } from '../../platform/speech';
-import { Caption, Primary, Sheet, common, useColors } from '../parts';
+import { defaultPolish, polishEfforts, polishModels, polishStyles } from '../../core/speech';
+import { Recording, speechSettings } from '../../platform/speech';
+import { Caption, Primary, Sheet, Toggle, common, useColors } from '../parts';
 import { SpeechSettings } from '../settings/SpeechSettings';
 
 const clock = (s: number) => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
@@ -11,15 +12,19 @@ const clock = (s: number) => Math.floor(s / 60) + ':' + String(s % 60).padStart(
 export function Dictation({
   close,
   insert,
+  target,
 }: {
   close: () => void;
-  insert: (text: string) => void;
+  insert: (text: string, warning?: string) => void;
+  target?: string;
 }) {
   const c = useColors();
   const current = useRef<Recording | null>(null);
-  const [phase, setPhase] = useState<'open' | 'configure' | 'recording' | 'stopped' | 'upload'>(
-    'open',
-  );
+  const [phase, setPhase] = useState<
+    'loading' | 'open' | 'configure' | 'recording' | 'stopped' | 'upload' | 'polishing'
+  >('loading');
+  const [polish, setPolish] = useState(defaultPolish);
+  const [transcript, setTranscript] = useState('');
   const [elapsed, setElapsed] = useState(0);
   const [limit, setLimit] = useState(0);
   const [error, setError] = useState('');
@@ -43,16 +48,18 @@ export function Dictation({
       if (next === 'background' && !askingPermission) cancel();
     });
     async function start() {
-      const configured = await speechKey.configured().catch(() => undefined);
+      const settings = await speechSettings.read().catch(() => undefined);
       if (!active) return;
-      if (configured === undefined) {
+      if (!settings) {
         setError('请解锁设备后重试。');
         return;
       }
-      if (!configured) {
+      if (!settings.configured) {
         setPhase('configure');
         return;
       }
+      setPhase('open');
+      setPolish(settings.polish);
       askingPermission = true;
       const permission = await requestRecordingPermissionsAsync().catch(() => null);
       askingPermission = false;
@@ -112,12 +119,17 @@ export function Dictation({
 
   async function finish() {
     const audio = current.current;
-    if (!audio || phase === 'upload') return;
+    if (!audio || (phase !== 'recording' && phase !== 'stopped')) return;
     setPhase('upload');
     try {
-      const text = await audio.finish();
+      const { text, warning } = await audio.finish(polish, (raw) => {
+        if (current.current !== audio) return;
+        setTranscript(raw);
+        setPhase('polishing');
+      });
       if (current.current === audio) {
-        insert(text);
+        current.current = null;
+        insert(text, warning);
         close();
       }
     } catch (e) {
@@ -129,10 +141,26 @@ export function Dictation({
     }
   }
 
+  function useOriginal() {
+    const audio = current.current;
+    if (!audio || !transcript) return;
+    current.current = null;
+    audio.dispose();
+    insert(transcript);
+    close();
+  }
+
+  // iOS cannot replace a recording modal while it is still being presented.
+  if (phase === 'loading' && !error) return null;
   if (phase === 'configure') return <SpeechSettings close={cancel} />;
-  const waiting = phase === 'open' || phase === 'upload';
+  const waiting = phase === 'open' || phase === 'upload' || phase === 'polishing';
+  const model = [
+    polishStyles[polish.style],
+    polishModels[polish.model],
+    polish.effort === 'none' ? '不思考' : polishEfforts[polish.effort],
+  ].join(' · ');
   return (
-    <Sheet title="语音输入" close={cancel}>
+    <Sheet title={target ? '语音输入 · ' + target : '语音输入'} close={cancel}>
       <View style={{ gap: 16 }}>
         {error ? (
           <>
@@ -159,23 +187,56 @@ export function Dictation({
                 accessibilityLiveRegion={waiting ? 'polite' : 'none'}
                 style={[common.title, { color: c.fg, fontVariant: ['tabular-nums'] }]}
               >
-                {phase === 'upload'
-                  ? '正在转写…'
-                  : phase === 'open'
-                    ? '准备麦克风…'
-                    : phase === 'stopped'
-                      ? '已达到录音上限'
-                      : clock(elapsed) + ' / ' + clock(limit)}
+                {phase === 'polishing'
+                  ? '正在润色…'
+                  : phase === 'upload'
+                    ? '正在转写…'
+                    : phase === 'open'
+                      ? '准备麦克风…'
+                      : phase === 'stopped'
+                        ? '已达到录音上限'
+                        : clock(elapsed) + ' / ' + clock(limit)}
               </Text>
             </View>
-            <Caption>录音将直接发送给 DeepSeek 识别，文字只填入当前草稿。</Caption>
-            {!waiting ? (
-              <Primary
-                icon={Check}
-                testID="voice-transcribe"
-                label={phase === 'recording' ? '结束并转写' : '转写录音'}
-                onPress={() => void finish()}
-              />
+            {phase === 'polishing' ? (
+              <>
+                <View style={{ backgroundColor: c.fill, borderRadius: 16, padding: 14, gap: 7 }}>
+                  <Caption>转写原文</Caption>
+                  <Text style={[common.body, { color: c.fg }]} numberOfLines={6}>
+                    {transcript}
+                  </Text>
+                </View>
+                <Primary label="直接使用原文" testID="voice-use-original" onPress={useOriginal} />
+              </>
+            ) : !waiting ? (
+              <>
+                <Toggle
+                  label="本次润色"
+                  testID="voice-polish"
+                  subtitle={model}
+                  value={polish.enabled}
+                  onChange={(enabled) => setPolish((prev) => ({ ...prev, enabled }))}
+                />
+                <Caption>
+                  {polish.enabled
+                    ? 'DeepSeek 将转写语音并按提示词润色，润色按 Token 另行计费。文字只填入草稿。'
+                    : '录音将直接发送给 DeepSeek 识别，文字只填入当前草稿。'}
+                </Caption>
+                <Primary
+                  icon={Check}
+                  testID="voice-transcribe"
+                  label={
+                    polish.enabled
+                      ? phase === 'recording'
+                        ? '结束并润色'
+                        : '转写并润色'
+                      : phase === 'recording'
+                        ? '结束并转写'
+                        : '转写录音'
+                  }
+                  onPress={() => void finish()}
+                />
+              </>
             ) : null}
           </>
         )}

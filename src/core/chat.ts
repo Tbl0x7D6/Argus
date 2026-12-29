@@ -60,6 +60,7 @@ export type Runtime = {
   sandbox?: { type: string };
 };
 export type QueueEntry = { id: string; input: Params[]; clientUserMessageId: string };
+export type BackgroundDelay = (ms: number) => Promise<void>;
 export type ChatState = {
   thread?: Thread;
   cwd?: string;
@@ -124,6 +125,8 @@ export class Chat {
   private uncertain = false;
   private streamTimer?: ReturnType<typeof setTimeout>;
   private releaseTimer?: ReturnType<typeof setTimeout>;
+  private releaseRevision = 0;
+  private backgroundDelay?: BackgroundDelay;
   private polling?: ReturnType<typeof setTimeout>;
   private following?: Promise<void>;
   private releasing?: { rpc: Call; done: Promise<void> };
@@ -214,9 +217,19 @@ export class Chat {
     if (this.state.busy || this.state.running || this.closed) return;
     this.change({ permission, error: undefined, hint: undefined });
   }
-  attach(resource: Attachment) {
-    const attachments = addResource(this.state.attachments, resource);
+  attach(...resources: Attachment[]) {
+    // Commit a photo selection together, even if the draft changed while the picker was open.
+    const attachments = resources.reduce(addResource, this.state.attachments);
     this.change({ attachments });
+  }
+  annotate(id: string, note: string) {
+    this.change({
+      attachments: this.state.attachments.map((item) =>
+        item.kind === 'quote' && item.response && item.id === id
+          ? { ...item, annotation: note.trim() || undefined }
+          : item,
+      ),
+    });
   }
   removeAttachment(index: number) {
     this.change({ attachments: this.state.attachments.filter((_, i) => i !== index) });
@@ -271,6 +284,7 @@ export class Chat {
     if (
       this.dead ||
       this.paused ||
+      this.backgroundDelay ||
       !this.id ||
       this.temporary ||
       this.state.joined ||
@@ -662,7 +676,7 @@ export class Chat {
   private async operation<T>(body: (rev: number) => Promise<T>) {
     if (this.state.busy || this.dead || this.paused || this.state.loading) return;
     const rev = this.revision;
-    clearTimeout(this.releaseTimer);
+    this.cancelRelease();
     clearTimeout(this.polling);
     this.uncertain = false;
     this.reading++;
@@ -1257,21 +1271,39 @@ export class Chat {
     }
   }
 
-  private releaseWhenIdle() {
+  // Only already active work needs a subscriber in the background. Do not
+  // poll idle chats. Pending user decisions still require a real response.
+  background(wait: BackgroundDelay) {
+    if (this.dead || this.paused) return;
+    this.backgroundDelay = wait;
+    clearTimeout(this.polling);
+    this.followActive();
+    this.releaseWhenIdle();
+  }
+
+  private cancelRelease() {
     clearTimeout(this.releaseTimer);
+    return ++this.releaseRevision;
+  }
+  private releaseWhenIdle() {
+    const ticket = this.cancelRelease();
     if (
       this.dead ||
       this.paused ||
-      this.temporary ||
+      // A temporary side cannot resume after release. Keep it interactive
+      // while visible, but let it finish and detach in the background.
+      (this.temporary && !this.backgroundDelay) ||
       !this.state.joined ||
       this.state.running ||
       this.state.busy ||
       this.state.requests.length
     )
       return;
-    this.releaseTimer = setTimeout(() => {
+    const release = () => {
+      if (ticket !== this.releaseRevision || !this.state.joined) return;
       if (!this.state.running && !this.state.busy && !this.state.requests.length) {
         this.unsubscribe();
+        if (this.backgroundDelay) return;
         // A remote turn can finish during resume, before any of its item
         // events reach this client. Catch up once, without staying subscribed.
         if (
@@ -1280,7 +1312,10 @@ export class Chat {
         )
           void this.refresh(true);
       }
-    }, 1250);
+    };
+    // React Native suspends JS timers when the Android Activity is paused.
+    if (this.backgroundDelay) void this.backgroundDelay(1250).then(release, release);
+    else this.releaseTimer = setTimeout(release, 1250);
   }
 
   private unsubscribe() {
@@ -1298,10 +1333,11 @@ export class Chat {
 
   suspend() {
     this.paused = true;
+    this.backgroundDelay = undefined;
     this.revision++;
     this.following = undefined;
     clearTimeout(this.polling);
-    clearTimeout(this.releaseTimer);
+    this.cancelRelease();
     clearTimeout(this.streamTimer);
     this.streamTimer = undefined;
     this.timeline.freeze();
@@ -1324,6 +1360,16 @@ export class Chat {
 
   resume(rpc: Call) {
     if (this.dead) return;
+    if (this.backgroundDelay && rpc === this.rpc) {
+      // A retained subscription already has the live turn and any outstanding
+      // approval requests. Refresh only a chat we released while idle.
+      this.backgroundDelay = undefined;
+      if (this.closed) this.hint('临时侧聊已结束，可复制内容后返回主会话。');
+      else if (!this.state.joined) void this.refresh(true);
+      this.releaseWhenIdle();
+      return;
+    }
+    this.backgroundDelay = undefined;
     this.rpc = rpc;
     this.paused = false;
     if (this.temporary && this.id) {

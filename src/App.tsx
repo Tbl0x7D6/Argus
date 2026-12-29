@@ -17,7 +17,7 @@ import { MessageSquareText, Monitor, SquarePen } from 'lucide-react-native';
 import { type Workspace } from './core/workspace';
 import { ChatView } from './ui/chat/ChatView';
 import { Sessions } from './core/sessions';
-import { hosts, preferences } from './platform/native';
+import { hosts, maintainSsh, preferences } from './platform/native';
 import { Connections } from './ui/settings/Connections';
 import { Settings } from './ui/settings/Settings';
 import { NewChat } from './ui/sidebar/NewChat';
@@ -75,12 +75,6 @@ function Remote({ sessions, ws, manage, settings, covered }: RemoteProps) {
     setNew({ ws: target, cwd });
   }, []);
   const newDialog = useCallback(() => create(ws), [ws, create]);
-  const quote = useCallback(
-    (text: string) => {
-      ws.side()?.setDraft('> ' + text.trim().split('\n').join('\n> ') + '\n\n');
-    },
-    [ws],
-  );
 
   useEffect(() => {
     const listener = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -93,7 +87,7 @@ function Remote({ sessions, ws, manage, settings, covered }: RemoteProps) {
     });
     return () => listener.remove();
   }, [ws, covered, shellVisible, s.main, s.side, manage]);
-  const props = { ws, newChat: newDialog, terminal: () => openTerminal(ws), wide, quote };
+  const props = { ws, newChat: newDialog, terminal: () => openTerminal(ws), wide };
   return (
     <View style={[common.fill, { backgroundColor: shellVisible ? '#121417' : c.bg }]}>
       <StatusBar style={shellVisible ? 'light' : 'auto'} />
@@ -260,17 +254,20 @@ function Root() {
     clearAbandonedExports();
     clearAbandonedSpeech();
     pruneImages();
+    const service = maintainSsh(sessions);
     const listener = AppState.addEventListener('change', (next) => {
       if (next === 'background') {
         setBackground(true);
-        sessions.suspend();
+        sessions.suspend(service?.background());
       } else if (next === 'active') {
         setBackground(false);
         sessions.foreground();
+        service?.update();
       }
     });
     return () => {
       listener.remove();
+      service?.dispose();
       sessions.dispose();
     };
   }, [sessions]);

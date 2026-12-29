@@ -3,21 +3,50 @@ import { randomUUID } from 'expo-crypto';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
 import { fetch } from 'expo/fetch';
-import { recordingLimit, transcribe, validSpeechKey } from '../core/speech';
+import { SecretChunks } from '../core/secretStorage';
+import {
+  polishTranscript,
+  readPolishSettings,
+  recordingLimit,
+  transcribe,
+  validSpeechKey,
+  type PolishSettings,
+  type SpeechResult,
+} from '../core/speech';
 
 const key = 'deepseek.asr';
+const polishKey = 'deepseek.polish.v1';
 const options = {
   keychainService: 'app.argus.mobile.speech',
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
 };
 
-export const speechKey = {
-  async configured() {
-    return !!(await SecureStore.getItemAsync(key, options));
+// Prompts can span several KiB. Use the same chunk format as host profiles,
+// with a separate Keychain service and no credentials in the prompt data.
+const prompts = new SecretChunks(
+  {
+    get: (name) => SecureStore.getItemAsync(name, options),
+    set: (name, text) => SecureStore.setItemAsync(name, text, options),
+    remove: (name) => SecureStore.deleteItemAsync(name, options),
   },
-  save(value: string) {
-    if (!validSpeechKey(value)) throw new Error('请检查 API Key。');
-    return SecureStore.setItemAsync(key, value.trim(), options);
+  randomUUID,
+);
+
+export const speechSettings = {
+  async read() {
+    const [secret, ref] = await Promise.all([
+      SecureStore.getItemAsync(key, options),
+      SecureStore.getItemAsync(polishKey, options),
+    ]);
+    const raw = ref ? await prompts.read(ref).catch(() => null) : null;
+    return { configured: !!secret, polish: readPolishSettings(raw) };
+  },
+  async save(polish: PolishSettings, value: string) {
+    const secret = value.trim();
+    if (secret && !validSpeechKey(secret)) throw new Error('请检查 API Key。');
+    // The existing ASR credential stays in place when only the prompt changes.
+    if (secret) await SecureStore.setItemAsync(key, secret, options);
+    await prompts.replace(polishKey, JSON.stringify(polish));
   },
   remove: () => SecureStore.deleteItemAsync(key, options),
 };
@@ -43,7 +72,7 @@ export class Recording {
   private released = false;
   private preparing = false;
   private recording?: Promise<AudioStreamFileRecordingResult>;
-  private result?: Promise<string>;
+  private result?: Promise<SpeechResult>;
 
   async start() {
     if (this.abort.signal.aborted) return;
@@ -68,18 +97,27 @@ export class Recording {
     return this.recording;
   }
 
-  finish() {
+  finish(polish: PolishSettings, onPolishing: (transcript: string) => void) {
     // Fast repeated taps must not result in two billable requests.
-    this.result ??= this.upload();
+    this.result ??= this.upload(polish, onPolishing);
     return this.result;
   }
 
-  private async upload() {
+  private async upload(polish: PolishSettings, onPolishing: (transcript: string) => void) {
     const clip = await this.stop().catch(() => undefined);
     if (!clip || this.abort.signal.aborted) throw new Error('未能完成录音，请重试。');
     const secret = await SecureStore.getItemAsync(key, options).catch(() => null);
     if (!secret) throw new Error('请解锁设备，或在设置中更新 DeepSeek API Key。');
-    return transcribe({ ...clip, file: this.file }, secret, this.abort.signal, fetch);
+    const text = await transcribe(
+      { ...clip, file: this.file },
+      secret,
+      this.abort.signal,
+      fetch,
+    ).finally(() => this.removeFile());
+    if (this.abort.signal.aborted) throw new Error('已取消语音输入。');
+    if (!polish.enabled) return { text };
+    onPolishing(text);
+    return polishTranscript(text, polish, secret, this.abort.signal, fetch);
   }
 
   private release() {
@@ -95,6 +133,10 @@ export class Recording {
     // will finish cleanup once it is safe to release the native object.
     if (this.preparing) return;
     this.release();
+    this.removeFile();
+  }
+
+  private removeFile() {
     try {
       if (this.file.exists) this.file.delete();
     } catch {

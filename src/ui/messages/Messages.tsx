@@ -8,6 +8,7 @@ import type { Workspace } from '../../core/workspace';
 import { project } from '../../core/history';
 import { Action, Caption, IconButton, common, useColors, usePreferences } from '../parts';
 import { Message } from './Message';
+import type { SelectionActions } from './Selection';
 import { ToolSummary } from './ToolEvents';
 
 function Progress({ state }: { state: ChatState }) {
@@ -72,13 +73,13 @@ export function Messages({
   chat,
   ws,
   state,
-  quote,
+  actions,
   compact,
 }: {
   chat: Chat;
   ws: Workspace;
   state: ChatState;
-  quote?: (text: string) => void;
+  actions: SelectionActions;
   compact?: boolean;
 }) {
   const c = useColors();
@@ -123,9 +124,9 @@ export function Messages({
       item.kind === 'toolGroup' ? (
         <ToolSummary group={item} toggle={toggle} />
       ) : (
-        <Message row={item} quote={quote} chat={chat} ws={ws} />
+        <Message row={item} actions={actions} chat={chat} ws={ws} />
       ),
-    [quote, chat, ws, toggle],
+    [actions, chat, ws, toggle],
   );
   if (state.loading && !state.rows.length)
     return (

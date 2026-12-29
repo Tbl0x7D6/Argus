@@ -13,6 +13,7 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private const val EXPORT_FILE = 27431
@@ -57,6 +58,12 @@ class ArgusSSHModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("ArgusSSH")
 
+    Function("keepSshActive") { active: Boolean ->
+      appContext.reactContext?.let { SshSessionService.setActive(it, active) } ?: false
+    }
+    AsyncFunction("backgroundDelay") Coroutine { milliseconds: Int ->
+      delay(milliseconds.coerceIn(0, 30_000).toLong())
+    }
     Function("open") { options: String -> Bridge.open(options).also { handles.add(it) } }
     Function("push") { id: Int, command: String -> Bridge.push(id, command) }
     AsyncFunction("read") Coroutine { id: Int ->
@@ -97,6 +104,7 @@ class ArgusSSHModule : Module() {
       Bridge.close(id)
     }
     OnDestroy {
+      appContext.reactContext?.let { SshSessionService.setActive(it, false) }
       pendingExport?.promise?.resolve(false)
       pendingExport = null
       handles.forEach { Bridge.close(it) }

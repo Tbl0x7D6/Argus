@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Keyboard, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Keyboard, Pressable, ScrollView, Text, View } from 'react-native';
 import {
   ArrowRight,
   Check,
@@ -20,7 +20,8 @@ import {
 } from '../../core/interactions';
 import type { Request } from '../../core/rpc';
 import { message } from '../../core/transport';
-import { Caption, Field, IconButton, NoticeBar, Primary, Sheet, common, useColors } from '../parts';
+import { Caption, IconButton, NoticeBar, Primary, Sheet, common, useColors } from '../parts';
+import { DictationField } from './DictationField';
 import { RequestBar } from './Prompts';
 
 type Task =
@@ -102,14 +103,14 @@ function Panel({
   const [folded, fold] = useState(false);
   const [sheet, setSheet] = useState<'all' | 'text'>();
   const [error, setError] = useState('');
-  const field = useRef<React.ComponentRef<typeof TextInput>>(null);
   const submitting = useRef(false);
   const q = items[index];
   if (!q) return <NoticeBar text="问题格式不完整，请在桌面端核对。" danger />;
   const plan = task.kind === 'plan';
   const waiting = task.kind === 'request' && task.request.params.isBlocking !== false;
-  const selection = selections[index];
-  const written = selection?.text ?? '';
+  const written = selections[index]?.text ?? '';
+  // Opening the text editor must not discard a choice if recording is cancelled.
+  const selection: Selection | undefined = sheet === 'text' ? { text: written } : selections[index];
   const free = selection?.choice === undefined && !!written.trim();
   const end = index === items.length - 1;
   const disabled = busy || (!free && selection?.choice === undefined);
@@ -125,7 +126,6 @@ function Panel({
   const placeholder = plan ? '告诉 Codex 还需要怎么调整…' : '在此输入…';
   const show = (mode: 'text' | 'all') => {
     Keyboard.dismiss();
-    if (mode === 'text') select({ text: written });
     setSheet(mode);
   };
   const close = () => {
@@ -149,6 +149,7 @@ function Panel({
   const submit = async () => {
     if (disabled || submitting.current) return;
     if (!end) {
+      if (sheet === 'text') select({ text: written });
       move(1);
       return;
     }
@@ -157,7 +158,7 @@ function Panel({
     try {
       const values = Object.fromEntries(
         items.map((item, i) => {
-          const v = selections[i];
+          const v = i === index ? selection : selections[i];
           return [
             item.id,
             v?.choice === undefined ? (v?.text ?? '') : item.options[v.choice]!.label,
@@ -440,21 +441,14 @@ function Panel({
             {title}
             {sheet === 'all' && choices(true)}
             {q.allowOther && (
-              <Field
-                ref={field}
+              <DictationField
                 testID="question-text"
                 label={fieldLabel}
                 value={written}
                 placeholder={placeholder}
                 secureTextEntry={q.secret}
-                autoComplete="off"
-                importantForAutofill="no"
-                textContentType="none"
-                selectTextOnFocus={false}
-                multiline={!q.secret}
                 autoFocus={sheet === 'text' || !q.options.length}
                 editable={!busy}
-                style={{ maxHeight: 125 }}
                 onChangeText={(text) => select({ text })}
               />
             )}

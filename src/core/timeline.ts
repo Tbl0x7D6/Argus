@@ -1,6 +1,7 @@
 import { arr, entries, obj, str, type Entry, type Turn } from './history';
 import type { Notice, Params } from './rpc';
 import { displayMessage } from './resources';
+import { readSelections, type Excerpt } from './selections';
 import { asyncInput, answeredIds, readAnswers, type AsyncInput } from './interactions';
 import { itemImages, type ImagePart } from './media';
 
@@ -30,6 +31,7 @@ export type Row = {
   answered?: string[];
   clientId?: string;
   images?: ImagePart[];
+  quotes?: Excerpt[];
 };
 const tail = (value: string) =>
   value.length > 48000 ? '… 已省略较早的输出\n' + value.slice(-46000) : value;
@@ -57,31 +59,53 @@ const deltaKinds: Record<string, RowKind> = {
   'item/fileChange/outputDelta': 'changes',
 };
 
-export function userText(content: unknown, images = true) {
+function userContent(content: unknown, images: boolean) {
+  const quotes: Excerpt[] = [];
   const parts = arr(content).map(obj);
-  const text = parts.map((p) => displayMessage(str(p.text))).join('\n');
-  return parts
-    .map((part) => {
+  const messages = parts.map((part) => {
+    const raw = str(part.text);
+    if (part.type !== 'text') return raw;
+    const selected = readSelections(raw);
+    if (selected) {
+      quotes.push(...selected.quotes);
+      return displayMessage(selected.request);
+    }
+    const replies = readAnswers(raw);
+    return replies
+      ? replies.map((a) => a.question + '\n' + a.answer).join('\n\n')
+      : displayMessage(raw);
+  });
+  const labels = messages.join('\n');
+  const text = parts
+    .map((part, index) => {
       switch (part.type) {
-        case 'text': {
-          const replies = readAnswers(str(part.text));
-          return replies
-            ? replies.map((a) => a.question + '\n' + a.answer).join('\n\n')
-            : displayMessage(str(part.text));
-        }
         case 'image':
         case 'localImage':
           return images ? '〔图片〕' : '';
         case 'skill':
-          return text.includes('$' + str(part.name)) ? '' : '$' + str(part.name);
+          return labels.includes('$' + str(part.name)) ? '' : '$' + str(part.name);
         case 'mention':
-          return text.includes('@' + str(part.name)) ? '' : '@' + str(part.name);
+          return labels.includes('@' + str(part.name)) ? '' : '@' + str(part.name);
         default:
-          return str(part.text);
+          return messages[index];
       }
     })
     .filter(Boolean)
     .join('\n');
+  return quotes.length ? { text, quotes } : { text };
+}
+
+export function userText(content: unknown, images = true) {
+  const { text, quotes } = userContent(content, images);
+  if (!quotes) return text;
+  return [
+    ...quotes.map((q) =>
+      ['> ' + q.text.replaceAll('\n', '\n> '), q.annotation].filter(Boolean).join('\n'),
+    ),
+    text,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 }
 
 function commandSummary(item: Params) {
@@ -116,7 +140,7 @@ function rowFrom(entry: Entry, live = false): Row | undefined {
         ...base,
         kind: 'user',
         live: false,
-        text: userText(item.content, false),
+        ...userContent(item.content, false),
         answered: answeredIds(item.content),
         images: itemImages(item),
         clientId: str(item.clientId),

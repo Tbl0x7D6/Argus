@@ -7,6 +7,7 @@ export type Preferences = {
   showPaths: boolean;
   collapseTools: boolean;
   haptics: boolean;
+  keepSsh: boolean;
 };
 export const defaults: Preferences = {
   appearance: 'auto',
@@ -15,6 +16,7 @@ export const defaults: Preferences = {
   showPaths: false,
   collapseTools: true,
   haptics: true,
+  keepSsh: true,
 };
 export const textScale = { small: 0.9, medium: 1, large: 1.16 };
 
@@ -29,6 +31,7 @@ function decode(raw: string | null): Preferences {
     showPaths: prefs.showPaths === true,
     collapseTools: prefs.collapseTools !== false,
     haptics: prefs.haptics !== false,
+    keepSsh: prefs.keepSsh !== false,
   };
 }
 

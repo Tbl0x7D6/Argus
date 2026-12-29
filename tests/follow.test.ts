@@ -41,6 +41,7 @@ function observer() {
   const count = (method: string) => calls.filter((c) => c.method === method).length;
   return {
     chat,
+    rpc,
     calls,
     count,
     allow,
@@ -49,6 +50,32 @@ function observer() {
     },
   };
 }
+
+test('a stale background timer cannot detach new work and an idle temporary side is never reopened', async (t) => {
+  const { rpc, count } = observer();
+  const side = new Chat(rpc, () => '', {
+    sideOf: { id: 'parent' },
+    started: { thread: { ...thread('idle'), ephemeral: true } },
+  });
+  t.after(() => side.dispose());
+  const first = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  side.background(() => first.promise);
+  side.resume(rpc);
+  side.notice(status('active'));
+  side.background(() => second.promise);
+  first.resolve();
+  await tick();
+  assert(side.snapshot().joined && side.snapshot().running);
+  side.notice(status('idle'));
+  second.resolve();
+  await tick();
+  assert.equal(count('thread/unsubscribe'), 1);
+  side.resume(rpc);
+  assert(side.closed);
+  assert.equal(count('thread/resume'), 0);
+  assert.equal(count('thread/read'), 0);
+});
 
 test('duplicate activity pushes acquire one existing live thread without writing settings or sending input', async (t) => {
   const { chat, calls, count, allow } = observer();

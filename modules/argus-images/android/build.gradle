@@ -1,0 +1,17 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'app.argus.images'
+version = new groovy.json.JsonSlurper().parse(file('../../../package.json')).version
+
+android {
+  namespace 'app.argus.images'
+}
+
+dependencies {
+  implementation 'androidx.core:core-ktx:1.17.0'
+  // Use the same decoder as expo-image-loader.
+  implementation 'com.github.bumptech.glide:glide:5.0.5'
+}

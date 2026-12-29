@@ -1,7 +1,9 @@
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Keyboard,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -39,7 +41,8 @@ import { project, title, supportsSavedSides } from '../../core/history';
 import { effortLabel } from '../../core/models';
 import { insertSpeech } from '../../core/speech';
 import { currentMention, withoutMention } from '../../core/resources';
-import { AddSheet, AttachmentBar, MentionPicker, pickImage } from './Resources';
+import { ImagePasteView } from '../../platform/images';
+import { AddSheet, AttachmentBar, MentionPicker, useImageAttachments } from './Resources';
 import {
   PermissionButton,
   PermissionSheet,
@@ -52,6 +55,7 @@ import { useTools } from '../tools/ToolProvider';
 import { userText } from '../../core/timeline';
 import type { Workspace } from '../../core/workspace';
 import { Messages } from '../messages/Messages';
+import { selectionActions } from '../messages/Selection';
 import { composerLayout } from './composerLayout';
 import { InteractionDock } from './InteractionDock';
 import { Dictation } from './Dictation';
@@ -77,7 +81,6 @@ type Props = {
   newChat: () => void;
   terminal: () => void;
   wide: boolean;
-  quote: (text: string) => void;
 };
 type Dialog =
   'menu' | 'model' | 'status' | 'rename' | 'actions' | 'permissions' | 'add' | 'sides' | 'voice';
@@ -98,7 +101,7 @@ function CommandLabel({ name, color }: { name: CommandName; color: string }) {
   );
 }
 
-export function ChatView({ ws, chat, back, newChat, terminal, wide, quote }: Props) {
+export function ChatView({ ws, chat, back, newChat, terminal, wide }: Props) {
   const c = useColors(),
     { height } = useWindowDimensions();
   const s = useSyncExternalStore(chat.subscribe, chat.snapshot);
@@ -116,6 +119,7 @@ export function ChatView({ ws, chat, back, newChat, terminal, wide, quote }: Pro
   const [rename, setRename] = useState('');
   const [queue, setQueue] = useState(false);
   const [pickerHidden, setPickerHidden] = useState(false);
+  const images = useImageAttachments(chat);
   const [inputHeight, setInputHeight] = useState(28);
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
   const mention =
@@ -143,6 +147,28 @@ export function ChatView({ ws, chat, back, newChat, terminal, wide, quote }: Pro
   }, [s.running]);
   const online = connection.status === 'ready';
   const closed = chat.closed;
+  const canAsk = !chat.isSide && !!s.thread;
+  const actions = useMemo(() => selectionActions(ws, chat, canAsk), [ws, chat, canAsk]);
+  const previous = useRef(chat.isSide && !s.thread ? [] : s.attachments);
+  useEffect(() => {
+    const last = s.attachments.at(-1);
+    const before = previous.current;
+    previous.current = s.attachments;
+    if (last?.kind !== 'quote' || before.some((a) => a.kind === 'quote' && a.id === last.id))
+      return;
+    setPickerHidden(true);
+    // Android's selection toolbar and code sheet can still own the window
+    // on the first frame. Focus after dismissal so the IME opens as well.
+    const timer = setTimeout(
+      () => {
+        const field = input.current;
+        if (!ios && field?.isFocused() && !Keyboard.isVisible()) field.blur();
+        field?.focus();
+      },
+      ios ? 0 : 150,
+    );
+    return () => clearTimeout(timer);
+  }, [s.attachments]);
   const canAct = online && !closed && !s.loading && !s.busy;
   const trimmed = s.draft.trim();
   const hasMessage = !!trimmed || !!s.attachments.length;
@@ -215,8 +241,7 @@ export function ChatView({ ws, chat, back, newChat, terminal, wide, quote }: Pro
         break;
       }
       case 'image':
-        Keyboard.dismiss();
-        void pickImage(chat);
+        images.pick('image');
         break;
       case 'files':
         tools.files(chat);
@@ -308,7 +333,8 @@ export function ChatView({ ws, chat, back, newChat, terminal, wide, quote }: Pro
   }
 
   function submit() {
-    if (!canAct || !hasMessage) return;
+    if (!canAct || !hasMessage || images.busy) return;
+    images.clear();
     if (trimmed === '/') {
       setPickerHidden(false);
       focus();
@@ -352,7 +378,7 @@ export function ChatView({ ws, chat, back, newChat, terminal, wide, quote }: Pro
     close();
     setTimeout(
       () => {
-        if (name === 'paste') void pickImage(chat, true);
+        if (name === 'paste' || name === 'image' || name === 'image-file') images.pick(name);
         else run({ name: name as CommandName, arg: '' });
       },
       ios ? 285 : 0,
@@ -464,21 +490,15 @@ export function ChatView({ ws, chat, back, newChat, terminal, wide, quote }: Pro
             <Caption>临时侧聊，断开后不保存</Caption>
           </View>
         ) : null}
-        <Messages
-          ws={ws}
-          state={s}
-          chat={chat}
-          compact={inline}
-          quote={!chat.isSide && s.thread ? quote : undefined}
-        />
+        <Messages ws={ws} state={s} chat={chat} compact={inline} actions={actions} />
         <View
           style={{ flexShrink: 1, paddingHorizontal: 13, paddingBottom: 7, paddingTop: 4, gap: 7 }}
         >
-          {s.error || s.hint ? (
+          {s.error || images.error || s.hint ? (
             <NoticeBar
-              text={s.error || s.hint!}
-              danger={!!s.error}
-              close={() => chat.clearNotice()}
+              text={s.error || images.error || s.hint!}
+              danger={!!(s.error || images.error)}
+              close={!s.error && images.error ? images.clear : () => chat.clearNotice()}
             />
           ) : null}
           {online && !closed ? (
@@ -599,6 +619,7 @@ export function ChatView({ ws, chat, back, newChat, terminal, wide, quote }: Pro
                     inline={inline}
                     items={s.attachments}
                     remove={(i) => chat.removeAttachment(i)}
+                    annotate={(id, note) => chat.annotate(id, note)}
                   />
                 </View>
               ) : null}
@@ -663,62 +684,74 @@ export function ChatView({ ws, chat, back, newChat, terminal, wide, quote }: Pro
                   ) : null}
                 </View>
               ) : null}
-              <TextInput
-                ref={input}
-                testID={chat.isSide ? 'side-input' : 'composer'}
-                accessibilityLabel="输入消息"
-                value={s.draft}
-                selection={selection}
-                onFocus={() => setFocused(true)}
-                onBlur={() => setFocused(false)}
-                onSelectionChange={({ nativeEvent: e }) =>
-                  setCaret(e.selection.start === e.selection.end ? e.selection.end : -1)
-                }
-                disableFullscreenUI
-                multiline
-                autoCapitalize="sentences"
-                autoCorrect={false}
-                autoFocus={!s.thread && (!chat.isSide || !s.busy)}
-                editable={!s.busy || !online}
-                placeholder={
-                  chat.isSide
-                    ? '向侧边会话提问'
-                    : s.running
-                      ? '补充指令…'
-                      : mode
-                        ? '描述你想规划的任务…'
-                        : '给 Codex 发消息…'
-                }
-                placeholderTextColor={c.muted}
-                onChangeText={(value) => {
-                  select(undefined);
-                  chat.setDraft(value);
-                  setCaret(value.length);
-                  setPickerHidden(false);
-                }}
-                onContentSizeChange={(event) =>
-                  setInputHeight(Math.round(event.nativeEvent.contentSize.height))
-                }
-                style={{
-                  flex: inline ? 1 : undefined,
-                  color: c.fg,
-                  fontSize: 16.5,
-                  lineHeight: 23,
-                  minHeight: 30,
-                  height: Math.max(30, Math.min(inputHeight, inputLimit)),
-                  marginTop: compact ? 4 : 11,
-                  marginBottom: compact ? 0 : 4,
-                  padding: 0,
-                  paddingTop: 2,
-                  paddingBottom: 3,
-                  marginHorizontal: 10,
-                  textAlignVertical: 'top',
-                }}
-                keyboardAppearance={c.dark ? 'dark' : 'light'}
-                selectionColor={c.accent}
-              />
+              <ImagePasteView style={inline ? common.fill : undefined} onImagePaste={images.paste}>
+                <TextInput
+                  ref={input}
+                  testID={chat.isSide ? 'side-input' : 'composer'}
+                  accessibilityLabel="输入消息"
+                  value={s.draft}
+                  selection={selection}
+                  onFocus={() => setFocused(true)}
+                  onBlur={() => setFocused(false)}
+                  onSelectionChange={({ nativeEvent: e }) =>
+                    setCaret(e.selection.start === e.selection.end ? e.selection.end : -1)
+                  }
+                  disableFullscreenUI
+                  multiline
+                  autoCapitalize="sentences"
+                  autoCorrect={false}
+                  autoFocus={!s.thread && (!chat.isSide || !s.busy)}
+                  editable={!s.busy || !online}
+                  placeholder={
+                    chat.isSide
+                      ? '向侧边会话提问'
+                      : s.running
+                        ? '补充指令…'
+                        : mode
+                          ? '描述你想规划的任务…'
+                          : '给 Codex 发消息…'
+                  }
+                  placeholderTextColor={c.muted}
+                  onChangeText={(value) => {
+                    select(undefined);
+                    chat.setDraft(value);
+                    setCaret(value.length);
+                    setPickerHidden(false);
+                  }}
+                  onContentSizeChange={
+                    Platform.OS === 'ios'
+                      ? (event) => setInputHeight(Math.round(event.nativeEvent.contentSize.height))
+                      : undefined
+                  }
+                  style={{
+                    color: c.fg,
+                    fontSize: 16.5,
+                    lineHeight: 23,
+                    minHeight: 30,
+                    // Android can report the previous content height after text
+                    // is inserted programmatically. Let it measure the new value.
+                    height: Platform.OS === 'ios' ? inputHeight : undefined,
+                    maxHeight: inputLimit,
+                    marginTop: compact ? 4 : 11,
+                    marginBottom: compact ? 0 : 4,
+                    padding: 0,
+                    paddingTop: 2,
+                    paddingBottom: 3,
+                    marginHorizontal: 10,
+                    textAlignVertical: 'top',
+                  }}
+                  keyboardAppearance={c.dark ? 'dark' : 'light'}
+                  selectionColor={c.accent}
+                />
+              </ImagePasteView>
               <View style={[common.row, { gap: 0 }]}>
-                {!inline ? (
+                {images.busy ? (
+                  <ActivityIndicator
+                    accessibilityLabel="正在添加图片"
+                    color={c.sub}
+                    style={{ width: 36, height: 42 }}
+                  />
+                ) : !inline ? (
                   <IconButton
                     icon={Plus}
                     label="添加与工具"
@@ -856,7 +889,7 @@ export function ChatView({ ws, chat, back, newChat, terminal, wide, quote }: Pro
                     testID={chat.isSide ? 'side-send' : 'send'}
                     filled
                     size={22}
-                    disabled={!canAct || !hasMessage}
+                    disabled={!canAct || !hasMessage || images.busy}
                     onPress={submit}
                     style={{ width: 37, height: 37, marginRight: 1 }}
                   />
@@ -869,9 +902,10 @@ export function ChatView({ ws, chat, back, newChat, terminal, wide, quote }: Pro
       {dialog === 'voice' ? (
         <Dictation
           close={close}
-          insert={(text) => {
+          insert={(text, warning) => {
             const next = insertSpeech(chat.snapshot().draft, caret, text);
             changeAtCursor(next.value, next.caret);
+            if (warning) chat.hint(warning);
           }}
         />
       ) : null}

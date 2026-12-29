@@ -1,4 +1,4 @@
-import { Chat, type Runtime } from './chat';
+import { Chat, type BackgroundDelay, type Runtime } from './chat';
 import {
   claimSideCall,
   runThreadTool,
@@ -22,10 +22,12 @@ import {
   type Thread,
 } from './history';
 import type { Attachment } from './resources';
+import { excerptLabel } from './selections';
 import type { Permission, Usage } from './permissions';
 import { ConnectionError, message, type TerminalEvent, type Wire } from './transport';
 
 export type { Model } from './models';
+export type BackgroundOptions = { keepSsh: boolean; delay: BackgroundDelay };
 export type WorkspaceState = {
   status: 'connecting' | 'ready' | 'terminal' | 'offline' | 'retrying' | 'paused';
   main?: Chat;
@@ -249,7 +251,7 @@ export class Workspace {
       );
   }
 
-  suspend() {
+  suspend(background?: BackgroundOptions) {
     if (this.disposed || this.paused) return;
     this.paused = true;
     this.rpc?.cancelDownload();
@@ -258,24 +260,37 @@ export class Workspace {
     this.listing++;
     clearTimeout(this.retry);
     clearTimeout(this.scheduledList);
+    clearTimeout(this.scheduledSides);
     this.connecting?.close();
     this.connecting = undefined;
+    if (background?.keepSsh && this.rpc) {
+      // Keep the same transport and active subscriptions. Never retry a lost
+      // connection while hidden, and never keep file transfers or previews.
+      this.state.main?.background(background.delay);
+      this.state.side?.background(background.delay);
+      this.change({ fetching: false });
+      return;
+    }
     this.state.main?.suspend();
     this.state.side?.suspend();
     this.change({ status: 'paused', fetching: false });
-    // No background services. Retain a PTY while the OS allows it. The chat
-    // subscriptions have already been explicitly removed in either case.
+    // Outside Android's foreground service, keep a PTY only while the OS allows.
     if (!this.terminalOpen) {
       const old = this.rpc;
       this.rpc = undefined;
-      if (old) setTimeout(() => old.close(), 220);
+      if (old) {
+        // Give unsubscribe frames a chance to leave even if JS timers pause.
+        const close = () => old.close();
+        if (background) void background.delay(220).then(close, close);
+        else setTimeout(close, 220);
+      }
     }
   }
   foreground() {
     if (this.disposed || !this.paused) return;
     this.paused = false;
     const rpc = this.rpc;
-    if (rpc && this.terminalOpen) {
+    if (rpc) {
       if (this.state.info) {
         this.change({ status: 'ready' });
         this.state.main?.resume(rpc);
@@ -316,6 +331,7 @@ export class Workspace {
         });
     }
     if (
+      !this.paused &&
       ['thread/started', 'turn/completed', 'thread/archived', 'thread/unarchived'].includes(method)
     ) {
       clearTimeout(this.scheduledList);
@@ -375,7 +391,7 @@ export class Workspace {
       this.hasOlderPages = false;
       this.change({ search, archived, threads: [], cursor: undefined, listError: undefined });
     }
-    if (this.state.status !== 'ready' || !this.rpc) return;
+    if (this.paused || this.state.status !== 'ready' || !this.rpc) return;
     const request = ++this.listing;
     const rpc = this.rpc;
     const cursor = more ? this.state.cursor : undefined;
@@ -411,9 +427,11 @@ export class Workspace {
   }
   private refreshSidesSoon() {
     clearTimeout(this.scheduledSides);
+    if (this.paused) return;
     this.scheduledSides = setTimeout(() => void this.listSides(), 320);
   }
   async listSides(archived = false, more = false) {
+    if (this.paused) return;
     const parent = this.state.main?.snapshot().thread,
       rpc = this.rpc;
     if (!rpc || !parent || !supportsSavedSides(parent) || this.state.status !== 'ready') return;
@@ -560,7 +578,10 @@ export class Workspace {
     if (this.reports.size > 120) this.reports.delete(this.reports.keys().next().value!);
     let bytes = 0;
     for (const [id, d] of [...this.drafts].reverse()) {
-      bytes += d.attachments.reduce((n, a) => n + (a.kind === 'image' ? a.uri.length : 0), 0);
+      for (const item of d.attachments) {
+        if (item.kind === 'image') bytes += item.uri.length;
+        if (item.kind === 'quote') bytes += (item.text.length + (item.annotation?.length ?? 0)) * 2;
+      }
       if (bytes > 24 * 1024 * 1024) this.drafts.delete(id);
     }
     if (this.drafts.size > 32) this.drafts.delete(this.drafts.keys().next().value!);
@@ -610,6 +631,29 @@ export class Workspace {
     if (thread) {
       void chat.refresh();
       void this.listSides();
+    }
+  }
+  addSelection(from: Chat, text: string, action: 'response' | 'text' | 'side') {
+    const { main, side } = this.state;
+    if (!text.trim() || (from !== main && from !== side)) return;
+    if (action === 'side' && (from !== main || !main.id)) return;
+    // Reuse an open side chat, including its draft and any in-flight turn.
+    // Opening without a question keeps the fork lazy until the user sends.
+    const target = action === 'side' ? (side ?? this.side()) : from;
+    if (!target || target.closed) {
+      from.hint(target?.closed ? '请先关闭已结束的临时侧聊。' : '连接后即可在侧聊中提问。');
+      return;
+    }
+    try {
+      target.attach({
+        kind: 'quote',
+        id: this.uuid(),
+        text,
+        name: excerptLabel(text),
+        response: action === 'response',
+      });
+    } catch (error) {
+      target.showError(error);
     }
   }
   side(question = '', saved?: Thread, attachments?: Attachment[]) {

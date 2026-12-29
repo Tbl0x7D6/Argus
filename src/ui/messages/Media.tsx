@@ -32,7 +32,7 @@ import { message } from '../../core/transport';
 import type { Call } from '../../core/rpc';
 import { common, IconButton, ios, useColors } from '../parts';
 
-function Lightbox({
+export function Lightbox({
   uri,
   alt,
   close,

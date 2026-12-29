@@ -2,6 +2,7 @@ import { memo, useEffect } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { useRecyclingState } from '@shopify/flash-list';
 import { Markdown } from './Markdown';
+import { SelectableText, SentQuote, type SelectionActions } from './Selection';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import {
@@ -22,7 +23,7 @@ import { textScale } from '../../core/preferences';
 import { IconButton, common, useColors, usePreferences } from '../parts';
 import { Tool } from './ToolEvents';
 
-type MessageProps = { row: Row; chat: Chat; ws: Workspace; quote?: (text: string) => void };
+type MessageProps = { row: Row; chat: Chat; ws: Workspace; actions: SelectionActions };
 function messageText(row: Row) {
   return row.kind === 'assistant' ? assistantText(row.text) : row.text;
 }
@@ -86,7 +87,7 @@ function QuestionHistory({ row }: { row: Row }) {
     </View>
   );
 }
-export const Message = memo(function Message({ row, quote, ws, chat }: MessageProps) {
+export const Message = memo(function Message({ row, actions, ws, chat }: MessageProps) {
   const c = useColors();
   const scale = textScale[usePreferences().textSize];
   const tools = useTools();
@@ -103,28 +104,29 @@ export const Message = memo(function Message({ row, quote, ws, chat }: MessagePr
     return (
       <View
         style={{
-          marginTop: row.text ? 16 : 0,
-          marginBottom: row.text ? 20 : 0,
+          marginTop: row.text || row.quotes ? 16 : 0,
+          marginBottom: row.text || row.quotes ? 20 : 0,
           alignItems: 'flex-end',
         }}
       >
         {images}
-        {row.text ? (
+        {row.text || row.quotes ? (
           <View
             style={{
               maxWidth: '89%',
               paddingVertical: 11,
               paddingHorizontal: 16,
               borderRadius: 21,
+              gap: 8,
               backgroundColor: c.fill,
             }}
           >
-            <Text
-              selectable
-              style={{ fontSize: 16.5 * scale, lineHeight: 24 * scale, color: c.fg }}
-            >
-              {row.text}
-            </Text>
+            {row.quotes?.map((quote, i) => (
+              <SentQuote key={i} quote={quote} />
+            ))}
+            {row.text ? (
+              <SelectableText text={row.text} items={actions.plain} scale={scale} />
+            ) : null}
           </View>
         ) : null}
       </View>
@@ -172,17 +174,17 @@ export const Message = memo(function Message({ row, quote, ws, chat }: MessagePr
         threadId={chat.id}
         messageId={row.kind === 'assistant' ? row.key : undefined}
         codexHome={ws.snapshot().info?.codexHome}
-        quote={quote}
+        items={actions.reply}
         openFile={(path) => tools.files(chat, path)}
         openWeb={(link) => tools.browser(chat, link)}
       />
       {!row.live && row.kind !== 'commentary' ? (
         <View style={[common.row, { marginLeft: -10, gap: 2 }]}>
           <CopyAction row={row} />
-          {quote ? (
+          {actions.side ? (
             <IconButton
               label="引用到侧边会话"
-              onPress={() => quote(messageText(row))}
+              onPress={() => actions.side?.(messageText(row))}
               icon={MessageCirclePlus}
               size={17}
               color={c.muted}

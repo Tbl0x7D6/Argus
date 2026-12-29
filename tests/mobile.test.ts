@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { allowNavigation, destination } from '../src/core/browser';
+import { Chat } from '../src/core/chat';
 import {
   absolutePath,
   decodeText,
   fileTarget,
+  maxImageBytes,
   parentDirectory,
   readBase64,
   webURL,
@@ -23,6 +25,8 @@ import {
   currentMention,
   displayMessage,
   fileMention,
+  imageBytes,
+  maxAttachments,
   remoteResources,
   withoutMention,
 } from '../src/core/resources';
@@ -60,6 +64,35 @@ function fake(reply: (method: string, p: Params) => unknown): Call {
   };
 }
 const png = readFileSync('assets/icon.png').toString('base64');
+test('a multi-photo selection preserves order and leaves the draft intact if the batch exceeds a limit', () => {
+  const chat = new Chat(
+    fake(() => assert.fail()),
+    () => 'draft',
+    { draft: '对比一下' },
+  );
+  const photo = (name: string, bytes: number) => ({
+    kind: 'image' as const,
+    name,
+    uri: 'data:image/png;base64,' + Buffer.alloc(bytes).toString('base64'),
+  });
+  const first = photo('first', 1);
+  const second = photo('second', maxImageBytes - 1);
+  assert.equal(imageBytes(first.uri), 1);
+  assert.equal(imageBytes(second.uri), maxImageBytes - 1);
+  chat.attach(first, second);
+  assert.deepEqual(
+    chat.snapshot().attachments.map((item) => item.name),
+    ['first', 'second'],
+  );
+  chat.removeAttachment(1);
+  assert.throws(() => chat.attach(first, second), /8 MB/);
+  assert.deepEqual(chat.snapshot().attachments, [first]);
+  for (let i = 0; i < maxAttachments - 2; i++) chat.attach(fileMention('/project/' + i));
+  const before = chat.snapshot().attachments;
+  assert.throws(() => chat.attach(first, first), /12/);
+  assert.equal(chat.snapshot().attachments, before);
+  assert.equal(chat.snapshot().draft, '对比一下');
+});
 test('context uses the most recent model window and never fabricates a percentage', () => {
   const usage = usageFrom({
     total: { totalTokens: 9934 },

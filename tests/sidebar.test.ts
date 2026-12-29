@@ -128,7 +128,7 @@ test('display preferences survive rapid changes and fall back safely for unknown
   const { storage } = vault();
   const settings = new PreferencesStore(storage);
   await Promise.all([
-    settings.update({ appearance: 'dark' }),
+    settings.update({ appearance: 'dark', keepSsh: false }),
     settings.update({ groupLimit: 10, showPaths: true }),
   ]);
   const next = new PreferencesStore(storage);
@@ -136,6 +136,7 @@ test('display preferences survive rapid changes and fall back safely for unknown
   assert.deepEqual(next.snapshot(), {
     ...defaults,
     appearance: 'dark',
+    keepSsh: false,
     groupLimit: 10,
     showPaths: true,
   });
@@ -145,4 +146,5 @@ test('display preferences survive rapid changes and fall back safely for unknown
   );
   await next.load();
   assert.deepEqual(next.snapshot(), { ...defaults, collapseTools: false });
+  assert.equal(next.snapshot().keepSsh, true);
 });

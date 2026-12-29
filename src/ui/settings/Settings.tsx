@@ -1,9 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, BackHandler, Image, ScrollView, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  BackHandler,
+  Image,
+  PermissionsAndroid,
+  Platform,
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronLeft, Eraser, Info, Mic } from 'lucide-react-native';
 import { license, version } from '../../../package.json';
 import { endpoint, type Host } from '../../core/hosts';
+import { openLessLicense } from '../../core/openless';
 import type { Preferences } from '../../core/preferences';
 import type { Sessions } from '../../core/sessions';
 import { message } from '../../core/transport';
@@ -16,6 +26,7 @@ import {
   MenuRow,
   NoticeBar,
   Rule,
+  Sheet,
   Toggle,
   common,
   useColors,
@@ -27,6 +38,7 @@ import { SpeechSettings } from './SpeechSettings';
 
 function About() {
   const c = useColors();
+  const [notice, setNotice] = useState(false);
   return (
     <>
       <View style={[common.center, { paddingVertical: 20, gap: 9 }]}>
@@ -48,11 +60,26 @@ function About() {
             主机和置顶顺序保存在本机。仅在你选择保存时，登录凭据才会写入系统安全存储。对话历史由远端管理。
           </Text>
           <Text style={[common.body, { color: c.sub }]}>
-            使用语音输入时，确认转写的录音会从本机直接发送到
+            语音转写直连 DeepSeek。开启润色后，本次转写文字和提示词也会发给
             DeepSeek。你可以在「语音输入」中移除密钥。
           </Text>
         </View>
       </SettingsGroup>
+      <SettingsGroup title="开源致谢">
+        <MenuRow
+          title="OpenLess"
+          subtitle="语音润色预设 · MIT"
+          testID="openless-notice"
+          onPress={() => setNotice(true)}
+        />
+      </SettingsGroup>
+      {notice ? (
+        <Sheet title="OpenLess 1.3.18" close={() => setNotice(false)}>
+          <Text selectable style={[common.body, { color: c.fg }]}>
+            {openLessLicense}
+          </Text>
+        </Sheet>
+      ) : null}
       <Caption>© 2026 Argus contributors</Caption>
     </>
   );
@@ -198,6 +225,29 @@ export function Settings({ sessions, close }: { sessions: Sessions; close: () =>
                 </SettingsGroup>
                 {profiles?.length ? (
                   <Caption>停用会断开并隐藏这台主机。重新启用后，可在「连接」中登录。</Caption>
+                ) : null}
+                {Platform.OS === 'android' ? (
+                  <>
+                    <SettingsGroup>
+                      <View style={{ paddingHorizontal: 11 }}>
+                        <Toggle
+                          label="后台保持 SSH 连接"
+                          testID="keep-ssh"
+                          value={prefs.keepSsh}
+                          onChange={(keepSsh) => {
+                            update({ keepSsh });
+                            if (keepSsh && Number(Platform.Version) >= 33)
+                              void PermissionsAndroid.request(
+                                PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
+                              ).catch(() => {});
+                          }}
+                        />
+                      </View>
+                    </SettingsGroup>
+                    <Caption>
+                      切到后台时保留终端，继续跟随运行中的主会话和侧聊。会话空闲后停止跟随。保持连接可能增加耗电。
+                    </Caption>
+                  </>
                 ) : null}
               </View>
               <SettingsGroup title="侧栏">

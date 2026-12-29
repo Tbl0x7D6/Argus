@@ -16,6 +16,80 @@ async function setup(t: TestContext, holdAfter?: number) {
   ws.select();
   return { world, ws, connect, main: ws.snapshot().main!, rpc: ws.client! };
 }
+test('selecting text preserves drafts, defers the side fork and round-trips both kinds of quotes', async (t) => {
+  const { ws, main, world } = await setup(t);
+  await send(main, '初始问题');
+  const parent = main.snapshot().thread!;
+  main.setDraft('主会话草稿');
+  main.attach({ kind: 'file', name: 'a.ts', path: world.host.cwd + '/a.ts' });
+  ws.addSelection(main, '  \n', 'side');
+  assert.equal(ws.snapshot().side, undefined);
+  ws.addSelection(main, '  if (n < 2) return n;', 'response');
+  const first = main.snapshot().attachments[1]!;
+  assert(first.kind === 'quote');
+  main.annotate(first.id, ' 为什么？ ');
+  const attachments = main.snapshot().attachments;
+  assert.equal(await main.send('主会话草稿', 'queue'), undefined);
+  assert.equal(main.snapshot().attachments, attachments);
+  assert.equal(main.snapshot().draft, '主会话草稿');
+
+  ws.addSelection(main, '/side @quoted', 'side');
+  const unsent = ws.snapshot().side!;
+  unsent.setDraft('侧聊草稿');
+  ws.closeSide();
+  ws.addSelection(main, '另一个片段', 'side');
+  const side = ws.snapshot().side!;
+  assert.equal(side.id, undefined);
+  assert.equal(side.snapshot().draft, '侧聊草稿');
+  assert.equal(side.snapshot().attachments.length, 2);
+  ws.addSelection(unsent, '过期的回调', 'text');
+  ws.addSelection(side, '不能嵌套', 'side');
+  assert.equal(side.snapshot().attachments.length, 2);
+  assert.equal(world.requests.length, 1);
+  side.removeAttachment(1);
+  await send(side, side.snapshot().draft);
+  assert.equal(side.snapshot().thread?.attachedToThreadId, parent.id);
+  assert.match(JSON.stringify(world.requests.at(-1)), /# Selected text:/);
+  assert.doesNotMatch(JSON.stringify(world.requests.at(-1)), /另一个片段|主会话草稿/);
+  await side.refresh();
+  assert.deepEqual(side.snapshot().rows.find((r) => r.kind === 'user')?.quotes, [
+    { text: '/side @quoted' },
+  ]);
+  side.setDraft('正在编辑');
+  ws.addSelection(main, '继续侧聊', 'side');
+  assert.equal(ws.snapshot().side, side);
+  ws.addSelection(side, '侧聊中的回复', 'response');
+  assert.equal(side.snapshot().draft, '正在编辑');
+  assert.equal(side.snapshot().attachments.length, 2);
+  assert.equal(main.snapshot().attachments, attachments);
+  ws.closeSide();
+
+  const sent = send(main, main.snapshot().draft);
+  ws.addSelection(main, '下一轮', 'text');
+  await sent;
+  assert.equal(main.snapshot().attachments.length, 1);
+  assert.equal(main.snapshot().attachments[0]?.name, '下一轮');
+  const raw = JSON.stringify(world.requests.at(-1));
+  assert.match(raw, /# Response annotations:/);
+  assert.match(raw, /为什么？/);
+  assert.doesNotMatch(raw, /下一轮|正在编辑|继续侧聊/);
+  ws.returnToList();
+  ws.select(parent);
+  const reopened = ws.snapshot().main!;
+  ws.addSelection(main, '已离开', 'side');
+  assert.equal(ws.snapshot().side, undefined);
+  await until(() => !reopened.snapshot().loading, 'reload annotated history');
+  assert.deepEqual(
+    reopened
+      .snapshot()
+      .rows.filter((row) => row.kind === 'user')
+      .at(-1)?.quotes,
+    [{ text: '  if (n < 2) return n;', annotation: '为什么？' }],
+  );
+  assert.equal(reopened.snapshot().attachments[0]?.name, '下一轮');
+  assert.equal(world.requests.length, 3);
+});
+
 test('attached side chats survive restart, switch independently and support archive, restore and parent archive', async (t) => {
   const { ws, main, rpc, connect } = await setup(t);
   await send(main, '原会话');
@@ -185,12 +259,16 @@ test('remote directory, fuzzy @ lookup, structured references, image send and hi
   );
   assert(Array.isArray(await remoteResources(rpc, 'skill', root)));
   main.attach(file!);
-  main.attach({ kind: 'image', uri: inlineImage(png.toString('base64')), name: '图标' });
-  await send(main, '看一下这张图');
+  const urls = [png, readFileSync('assets/adaptive.png')].map((file) =>
+    inlineImage(file.toString('base64')),
+  );
+  main.attach(...urls.map((uri, i) => ({ kind: 'image' as const, uri, name: '图标' + i })));
+  await send(main, '对比这两张图');
   const id = main.id!;
   assert.equal(main.snapshot().attachments.length, 0);
   const body = JSON.stringify(world.requests.at(-1));
-  assert(body.includes('input_image'));
+  assert.equal(body.match(/"input_image"/g)?.length, 2);
+  assert(body.includes(urls[0]!) && body.indexOf(urls[0]!) < body.indexOf(urls[1]!));
   assert(body.includes('guide.md'));
   const original = main.snapshot().thread!;
   ws.leave();
@@ -198,13 +276,15 @@ test('remote directory, fuzzy @ lookup, structured references, image send and hi
   const restored = ws.snapshot().main!;
   await until(() => !restored.snapshot().loading, 'image history');
   assert.equal(restored.snapshot().joined, false);
-  const image = restored.snapshot().rows.find((row) => row.kind === 'user')?.images?.[0]?.source;
-  assert(image);
+  const images = restored.snapshot().rows.find((row) => row.kind === 'user')?.images;
+  assert(images && images.length === urls.length);
   // The 0.177 series predates thread/images/read and returns the bytes in history.
   const legacy = /\/0\.177\./.test(ws.snapshot().info?.userAgent ?? '');
-  assert.equal(image.kind, legacy ? 'inline' : 'deferred');
-  const actual = await loadImage(rpc, id, image);
-  assert(actual === inlineImage(png.toString('base64')), 'history should preserve the image bytes');
+  for (const [i, image] of images.entries()) {
+    assert.equal(image.source.kind, legacy ? 'inline' : 'deferred');
+    const actual = await loadImage(rpc, id, image.source);
+    assert(actual === urls[i], 'history should preserve image order and bytes');
+  }
   const chats = await chatMatches(rpc, undefined);
   assert(chats.some((t) => t.path === 'thread://' + id));
   assert.deepEqual(await chatMatches(rpc, id), []);

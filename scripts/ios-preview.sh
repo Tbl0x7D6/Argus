@@ -21,6 +21,17 @@ out="$root/dist/ios"
 mkdir -p "$out"
 work="$(mktemp -d "${TMPDIR:-/tmp}/argus-build.XXXXXXXX")"
 trap 'rm -r "$work"' EXIT
+# Native assertions and Hermes debug tables can include absolute source paths
+# even after stripping the executable. Keep the compiler paired with the pod.
+flags='$(inherited)'
+for source in "$root" "$(pwd -P)" "${root#/private}"; do
+  flags+=" \"-ffile-prefix-map=$source=/src\""
+done
+cat > "$work/hermesc" <<'EOF'
+#!/bin/bash
+exec "$PODS_ROOT/hermes-engine/destroot/bin/hermesc" -g0 "$@"
+EOF
+chmod +x "$work/hermesc"
 build() {
   local sdk="$1" destination="$2"
   shift 2
@@ -28,6 +39,7 @@ build() {
     -destination "generic/platform=$destination" -derivedDataPath "$work/$sdk" \
     -configuration Release -jobs "${ARGUS_XCODE_JOBS:-4}" ONLY_ACTIVE_ARCH=YES ARCHS=arm64 \
     COMPILER_INDEX_STORE_ENABLE=NO DEBUG_INFORMATION_FORMAT=none GCC_GENERATE_DEBUGGING_SYMBOLS=NO \
+    "OTHER_CFLAGS=$flags" "OTHER_CPLUSPLUSFLAGS=$flags" "HERMES_CLI_PATH=$work/hermesc" \
     "$@" build
   app="$work/$sdk/Build/Products/Release-$sdk/Argus.app"
   test -s "$app/main.jsbundle"

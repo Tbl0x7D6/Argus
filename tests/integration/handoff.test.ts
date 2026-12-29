@@ -66,12 +66,18 @@ test('independent desktop process can acquire a writer after idle release; brows
   assert.equal(phone.snapshot().joined, false);
   assert.equal(phone.snapshot().rows.filter((r) => r.kind === 'assistant').length, 1);
   phone.setDraft('不应自动投递');
+  ws.addSelection(phone, '保留选区', 'response');
   assert(!(await phone.send(phone.snapshot().draft)));
   assert.equal(phone.snapshot().draft, '不应自动投递');
+  assert.deepEqual(
+    phone.snapshot().attachments.map((item) => item.name),
+    ['保留选区'],
+  );
   assert.match(phone.snapshot().error ?? '', /其他服务正在写入/);
   assert.equal(w.requests.length, 1);
   await other.call('turn/start', { threadId: id, input: [{ type: 'text', text: '电脑仍能继续' }] });
   await until(() => w.requests.length === 2, 'desktop writer still works');
+  assert.doesNotMatch(JSON.stringify(w.requests.at(-1)), /保留选区|不应自动投递/);
 });
 
 test('foreground and network reconnect refresh history without replaying the active instruction', async (t) => {
@@ -184,6 +190,14 @@ test('a late phone subscriber can answer a pending desktop plan question exactly
   await until(() => mobile.snapshot().requests.length === 1, 'mobile prompt replay');
   const request = mobile.snapshot().requests[0]!;
   assert.equal(request.method, first.method);
+  const client = phone.client;
+  phone.suspend({ keepSsh: true, delay });
+  await delay(1350);
+  assert.equal(w.requests.length, 1);
+  assert(mobile.snapshot().joined);
+  phone.foreground();
+  assert.equal(phone.client, client);
+  assert.equal(mobile.snapshot().requests[0], request);
   const result = { answers: { priority: { answers: ['会话'] } } };
   mobile.respond(request, result);
   mobile.respond(request, result);

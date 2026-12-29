@@ -1,6 +1,7 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { Client } from '../../src/core/rpc';
 import { currentTurn, history, readThread, type Thread } from '../../src/core/history';
 import { threadTools } from '../../src/core/threadTools';
@@ -68,6 +69,55 @@ test('native fork inherits tools, reads new parent context and sends the exact a
   assert.equal((await currentTurn(rpc, id))!.id, turn);
   assert(world.requests.slice(6).some((_, i) => modelInput(7 + i).includes(prompt)));
 });
+test('background side tools can read and wake the idle parent once before both subscriptions are released', async (t) => {
+  let id = '';
+  const marker = randomUUID();
+  const gate = Promise.withResolvers<void>();
+  t.after(() => gate.resolve());
+  const { world, ws, rpc, main, messages, modelInput } = await setup(t, {
+    beforeReply: async (n) => {
+      if (n === 2) await gate.promise;
+    },
+    dynamicCall: (n) => {
+      if (n === 2) return { tool: 'read_thread', args: { threadId: id } };
+      if (n === 3)
+        return { tool: 'send_message_to_thread', args: { threadId: id, prompt: '到达' } };
+    },
+  });
+  await send(main, marker);
+  id = main.id!;
+  await until(() => !main.snapshot().joined, 'idle main released');
+  main.setDraft('未发送');
+  const side = ws.side()!;
+  assert(await side.send('读一下主会话，再给它发“到达”。'));
+  await until(() => world.requests.length === 2, 'side running');
+  const timers: number[] = [];
+  ws.suspend({
+    keepSsh: true,
+    delay: (ms) => {
+      timers.push(ms);
+      return delay(ms);
+    },
+  });
+  assert(side.snapshot().joined && side.snapshot().running);
+  assert.equal(ws.client, rpc);
+  gate.resolve();
+  await until(() => world.requests.length >= 5, 'received both tool results and parent turn');
+  assert(modelInput(3).includes(marker));
+  await until(() => !side.snapshot().joined && !main.snapshot().joined, 'both background releases');
+  assert(timers.length >= 2);
+  assert.equal(world.requests.length, 5);
+  const rows = await messages(id);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows[1]!.item.content, input('到达'));
+  ws.foreground();
+  assert.equal(ws.client, rpc);
+  assert.equal(world.stats.auth, 1);
+  assert.equal(world.stats.proxies, 1);
+  assert.equal(main.snapshot().draft, '未发送');
+  assert.equal(main.snapshot().joined, false);
+});
+
 test('idle parent receives one turn without consuming its draft, attachments or permission override', async (t) => {
   let id = '';
   const { ws, main, messages } = await setup(t, {
