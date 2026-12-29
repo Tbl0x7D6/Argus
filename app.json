@@ -3,21 +3,21 @@
     "name": "Argus",
     "slug": "argus-mobile",
     "scheme": "argus-mobile",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
     "platforms": ["ios", "android"],
     "ios": {
       "bundleIdentifier": "app.argus.mobile",
       "supportsTablet": true,
-      "buildNumber": "9",
+      "buildNumber": "10",
       "infoPlist": {
         "NSLocalNetworkUsageDescription": "连接你添加的局域网 SSH 主机，访问远程 Codex 和终端。"
       }
     },
     "android": {
       "package": "app.argus.mobile",
-      "versionCode": 8,
+      "versionCode": 9,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive.png",
         "backgroundColor": "#121212"
