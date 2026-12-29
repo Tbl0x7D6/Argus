@@ -84,3 +84,5 @@ Android 构建会读取 `ANDROID_HOME` 或 `ANDROID_SDK_ROOT`。多版本 NDK �
 2. 在 `docs/releases/vX.Y.Z.md` 写更新说明，缺少该文件时使用 GitHub 自动生成的说明。合入 `main` 并等待 CI 通过。
 3. 对已验证的提交打 `vX.Y.Z` 标签并推送。工作流会核对版本、提交所属分支和签名，验证压缩包，计算各附件的 SHA256，再创建草稿。
 4. 在 [Releases](https://github.com/Tbl0x7D6/Argus/releases) 核对说明、六项附件和旧版覆盖升级结果。确认后手动发布。
+
+更新 Android 依赖时，请核对 `scripts/licenses/` 中随包附带的 [LLVM libc++](https://android.googlesource.com/toolchain/llvm-project/+/d8003a456d14a3deb8054cdaa529ffbf02d9b262/libcxx/LICENSE.TXT) 和 [Brotli](https://github.com/google/brotli/blob/v1.0.9/LICENSE) 许可。这两个组件的安装包没有内嵌完整声明。OkHttp 的公共后缀表声明由 Gradle 从实际使用的 JAR 中提取。
