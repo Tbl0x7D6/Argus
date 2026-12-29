@@ -53,10 +53,21 @@ build() {
   check_plist CFBundleIdentifier "$(node -p "require('./app.json').expo.ios.bundleIdentifier")"
   check_plist CFBundleShortVersionString "$version"
   check_plist CFBundleVersion "$(node -p "require('./app.json').expo.ios.buildNumber")"
+
+  # Expo builds this framework with a nested xcodebuild, outside our flags.
+  # Drop its absolute debug paths while preserving runtime symbols.
+  local jsi="$app/Frameworks/ExpoModulesJSI.framework"
+  if [[ -f "$jsi/ExpoModulesJSI" ]]; then
+    xcrun strip -S "$jsi/ExpoModulesJSI"
+    if [[ "$sdk" == iphonesimulator ]]; then
+      codesign --force --sign - "$jsi"
+      codesign --force --sign - --preserve-metadata=entitlements "$app"
+    fi
+  fi
 }
 if [[ "$platform" != device ]]; then
   build iphonesimulator 'iOS Simulator'
-  codesign --verify "$app"
+  codesign --verify --deep --strict "$app"
   archive="Argus-$version-simulator-arm64.zip"
   ditto -c -k --keepParent "$app" "$work/$archive"
   unzip -tq "$work/$archive"
