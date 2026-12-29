@@ -38,6 +38,7 @@ jobs:
     timeout-minutes: 25
     outputs:
       version: ${{ steps.version.outputs.version }}
+      version_code: ${{ steps.version.outputs.version_code }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,6 +54,7 @@ jobs:
             git merge-base --is-ancestor HEAD origin/main
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          node -p "'version_code=' + require('./app.json').expo.android.versionCode" >> "$GITHUB_OUTPUT"
       - name: Install the integration test CLI
         run: |
           npm install --prefix "$RUNNER_TEMP/cli" --ignore-scripts --no-fund --no-audit @openai/codex@0.178.0
@@ -209,6 +211,7 @@ jobs:
       - name: Check app identity
         env:
           VERSION: ${{ needs.checks.outputs.version }}
+          VERSION_CODE: ${{ needs.checks.outputs.version_code }}
         run: |
           tools="$ANDROID_HOME/build-tools/37.0.0"
           package=app.argus.mobile.dev
@@ -218,7 +221,8 @@ jobs:
             name=Argus
           fi
           "$tools/aapt" dump badging input/unsigned.apk > badging
-          grep -F "package: name='$package'" badging | grep -F "versionName='$VERSION'"
+          grep -F "package: name='$package'" badging | grep -F "versionName='$VERSION'" | grep -F "versionCode='$VERSION_CODE'"
+          if grep -q '^application-debuggable' badging; then exit 1; fi
           grep -Fx "native-code: 'arm64-v8a'" badging
           "$tools/zipalign" -c -P 16 4 input/unsigned.apk
           echo "APK=$name-$VERSION-arm64.apk" >> "$GITHUB_ENV"
@@ -239,7 +243,9 @@ jobs:
           "$signer" sign --ks "$key" --ks-pass env:PASSWORD --v4-signing-enabled false --out "$APK" input/unsigned.apk
           unset PASSWORD
           "$signer" verify --print-certs "$APK" > verified
-          grep -Fxi "Signer #1 certificate SHA-256 digest: $CERTIFICATE" verified
+          # Build Tools 37 labels each scheme separately (for example "V3.0 Signer").
+          actual=$(awk '/certificate SHA-256 digest:/ {print tolower($NF)}' verified | sort -u)
+          [[ "$actual" =~ ^[0-9a-f]{64}$ && "$actual" == "${CERTIFICATE,,}" ]]
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-android

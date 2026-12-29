@@ -32,6 +32,11 @@ cat > "$work/hermesc" <<'EOF'
 exec "$PODS_ROOT/hermes-engine/destroot/bin/hermesc" -g0 "$@"
 EOF
 chmod +x "$work/hermesc"
+check_plist() {
+  local value
+  value="$(plutil -extract "$1" raw -o - "$app/Info.plist")"
+  [[ "$value" == "$2" ]] || { echo "Unexpected $1 in $app: $value (expected $2)" >&2; exit 1; }
+}
 build() {
   local sdk="$1" destination="$2"
   shift 2
@@ -44,6 +49,10 @@ build() {
   app="$work/$sdk/Build/Products/Release-$sdk/Argus.app"
   test -s "$app/main.jsbundle"
   test -x "$app/Argus"
+  check_plist DTPlatformName "$sdk"
+  check_plist CFBundleIdentifier "$(node -p "require('./app.json').expo.ios.bundleIdentifier")"
+  check_plist CFBundleShortVersionString "$version"
+  check_plist CFBundleVersion "$(node -p "require('./app.json').expo.ios.buildNumber")"
 }
 if [[ "$platform" != device ]]; then
   build iphonesimulator 'iOS Simulator'

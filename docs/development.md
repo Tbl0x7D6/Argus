@@ -50,3 +50,37 @@ Android 构建会读取 `ANDROID_HOME` 或 `ANDROID_SDK_ROOT`。多版本 NDK �
 `npm run preview:ios -- simulator` 构建 Apple 芯片模拟器应用。把 `simulator` 换成 `device` 可生成未签名的设备包。`npm run preview:android` 构建 ARM64 APK，使用独立的本地预览签名。可用 `ARGUS_SIGNING_DIR` 指定项目外的签名目录。
 
 预览产物位于 `dist/`。根目录的 `ios/`、`android/` 和编译生成的原生库由构建流程生成。提交前请检查暂存内容，排除密钥、签名资料、真实主机配置、会话内容和构建产物。
+
+## 自动构建
+
+在 [GitHub Actions](https://github.com/Tbl0x7D6/Argus/actions/workflows/ci.yml) 里打开 **CI → Run workflow**，选择分支和 `both`、`android`、`ios` 或 `checks`。所有选项都会跑格式、类型、单元、Rust 和 SSH 集成测试。测试使用固定版本的 Codex CLI 和本地模拟回复，无需模型密钥。
+
+| 触发方式 | 检查以外的产物 |
+| --- | --- |
+| 推送到 `dev` | Android 预览包。提交消息带 `[ios]` 时，额外构建 iOS 设备和模拟器包 |
+| 向 `main` 或 `dev` 提交 PR | 编译 Android 和 iOS 设备包，不分发、不读取签名密钥 |
+| 推送到 `main` | Android 预览包和未签名 IPA |
+| 手动构建 | 按平台选择，选中 iOS 时包含模拟器包 |
+| 推送版本标签 | 双端正式构建、源码、第三方许可、SHA256 校验清单和 Release 草稿 |
+
+构建完成后，在运行页底部下载 `dist-android` 或 `dist-ios`，保留 7 天。`signing-input` 是未签名的中间文件，只保留 1 天。Android 预览版显示为 Argus Dev，包名和本地数据与正式版分开。`main` 和 `dev` 的预览包可相互覆盖。其他分支手动构建的 `android-ephemeral` 使用一次性密钥。
+
+### 配置 Android 签名
+
+编译任务只生成待签名 APK。独立签名任务使用 GitHub 托管的干净环境，只下载 APK，不检出仓库。两套密钥分别放在不同的 GitHub Environment 中。
+
+| 环境 | 允许部署的来源 | 用途 |
+| --- | --- | --- |
+| `android-preview` | 仅 `dev`、`main` 分支 | 给 `app.argus.mobile.dev` 签名 |
+| `android-release` | 仅匹配 `v[0-9]*.[0-9]*.[0-9]*` 的标签 | 给 `app.argus.mobile` 签名 |
+
+各环境分别设置加密项 `ANDROID_KEYSTORE_BASE64`（单密钥 PKCS#12 文件的 Base64）和 `ANDROID_KEYSTORE_PASSWORD`，以及变量 `ANDROID_CERT_SHA256`（签名证书的 SHA256 十六进制摘要，去掉冒号）。签名前核对包名与版本，签名后核对证书。正式版缺少配置就停止。请妥善备份正式密钥。
+
+在仓库变量中设置 `ARGUS_SIGN_PREVIEWS=true` 启用稳定的预览签名。未启用时可在自己的仓库直接构建临时预览包。GitHub Actions 不需要 Apple 账号，设备 IPA 仍由使用者自行签名。
+
+### 准备 Release
+
+1. 同步更新 `package.json`、`package-lock.json`、`app.json` 和 Rust 的 `Cargo.toml`、`Cargo.lock` 版本。递增 Android `versionCode` 和 iOS `buildNumber`。运行 `node scripts/version.mjs` 核对版本。
+2. 在 `docs/releases/vX.Y.Z.md` 写更新说明，缺少该文件时使用 GitHub 自动生成的说明。合入 `main` 并等待 CI 通过。
+3. 对已验证的提交打 `vX.Y.Z` 标签并推送。工作流会核对版本、提交所属分支和签名，验证压缩包，计算各附件的 SHA256，再创建草稿。
+4. 在 [Releases](https://github.com/Tbl0x7D6/Argus/releases) 核对说明、六项附件和旧版覆盖升级结果。确认后手动发布。

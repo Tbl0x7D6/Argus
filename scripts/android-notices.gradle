@@ -2,6 +2,7 @@
 // release classpath, including notices inside the classes.jar of each AAR.
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 
 def collectNotices(InputStream input, String id, Map texts) {
     new ZipInputStream(input).withCloseable { zip ->
@@ -20,16 +21,20 @@ gradle.beforeProject { app ->
     app.pluginManager.withPlugin('com.android.application') {
         app.tasks.register('argusNotices') {
             doLast {
-                def artifacts = app.configurations.releaseRuntimeClasspath.resolvedConfiguration.resolvedArtifacts
-                def modules = new TreeSet()
+                def runtime = app.configurations.releaseRuntimeClasspath.incoming
+                def modules = new TreeSet(runtime.resolutionResult.allComponents.collect { it.id.displayName })
+                // Local Android projects expose several equally valid variants.
+                // Keep them in the inventory, but read only published archives.
+                def published = runtime.artifactView {
+                    componentFilter { it instanceof ModuleComponentIdentifier }
+                }
                 def texts = new TreeMap()
-                artifacts.each { artifact ->
-                    def id = artifact.moduleVersion.id.toString()
-                    modules.add(id)
+                published.artifacts.artifacts.each { artifact ->
+                    def id = artifact.id.componentIdentifier.displayName
                     def file = artifact.file
-                    if (!file.isFile() || !(artifact.extension in ['jar', 'aar'])) return
+                    if (!file.isFile() || !(file.name.endsWith('.jar') || file.name.endsWith('.aar'))) return
                     collectNotices(file.newInputStream(), id, texts)
-                    if (artifact.extension == 'aar') {
+                    if (file.name.endsWith('.aar')) {
                         new ZipFile(file).withCloseable { aar ->
                             def classes = aar.getEntry('classes.jar')
                             if (classes) collectNotices(aar.getInputStream(classes), id, texts)
