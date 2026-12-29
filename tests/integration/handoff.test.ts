@@ -536,6 +536,17 @@ test('the shared server runs commands and continues after an async question with
   );
   assert.equal(chat.snapshot().requests.length, 0);
   const rows = (await history(phone.client!, chat.id!)).entries;
-  assert(rows.some((e) => e.item.type === 'commandExecution' && e.item.status === 'completed'));
+  const commands = rows.map(({ item }) => item).filter((item) => item.type === 'commandExecution');
+  assert(
+    commands.some((item) => item.status === 'completed'),
+    'Expected a completed read-only command after disconnect. ' +
+      JSON.stringify(
+        commands.map(({ status, exitCode, aggregatedOutput }) => ({
+          status,
+          exitCode,
+          output: String(aggregatedOutput ?? '').slice(0, 300),
+        })),
+      ),
+  );
   assert.equal(w.requests.length, 3);
 });

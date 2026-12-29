@@ -19,7 +19,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}-${{ inputs.platform || 'auto' }}
+  # A normal dev push shouldn't cancel a requested iOS build.
+  group: >-
+    ci-${{ github.event_name }}-${{ github.ref }}-${{ inputs.platform ||
+    (github.ref == 'refs/heads/dev' && !contains(github.event.head_commit.message, '[ios]') && 'android') || 'both' }}
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 env:
@@ -30,7 +33,8 @@ env:
 jobs:
   checks:
     name: TypeScript, Rust and SSH
-    runs-on: ubuntu-24.04
+    # The offline handoff tests execute real commands in the Codex read-only sandbox.
+    runs-on: macos-26
     timeout-minutes: 25
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -96,7 +100,10 @@ jobs:
       - name: Install Android native toolchain
         run: |
           ndk=27.1.12297006
-          sdkmanager "ndk;$ndk" 'cmake;3.22.1' 'platforms;android-37.0' 'build-tools;37.0.0' > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" 'cmake;3.22.1'
+          test -x "$ANDROID_HOME/ndk/$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
+          test -x "$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          test -s "$ANDROID_HOME/platforms/android-37.0/android.jar"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
       - name: Separate installed previews from the release app
         id: target
